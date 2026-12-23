@@ -110,6 +110,15 @@ h1 span { display: block; font-size: 34px; color: var(--paper); text-shadow: 0 3
 .cert h2 { font-size: 54px; color: #a4461f; } .cert .big { font-size: 40px; }
 .cert .sprites img { width: 72px; height: 72px; image-rendering: pixelated; }
 .stars { font-size: 56px; color: #d99a00; }
+.menu.row { width: max-content; } .menu.row .item { white-space: nowrap; }
+.menu.row .menu-list { grid-template-columns: repeat(4, auto); }
+.note { width: max-content; max-width: 640px; } .note .menu-title { font-weight: 400; } .note small { font-size: 18px; }
+.code { font: 700 30px/1.7 var(--type); white-space: nowrap; color: #a4461f; user-select: text; -webkit-user-select: text; }
+.board { left: 90px; right: 90px; top: 14px; bottom: 94px; padding: 12px 22px; display: flex; flex-direction: column; gap: 8px; text-align: center; }
+.board h2 { font-size: 32px; } .board p { font-size: 17px; }
+.board .rows { flex: 1; overflow: auto; } .board table { font-size: 21px; } .board th { font-size: 16px; position: sticky; top: 0; background: var(--paper); }
+.board td { padding: 1px 8px; } .board img { display: block; width: 44px; height: 44px; image-rendering: pixelated; }
+.board .me { background: #ffeec0; } .board b { color: #8a5a00; }
 .parent { inset: 14px; padding: 14px 20px; overflow: auto; font-family: var(--ui); font-size: 17px; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .parent header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-family: var(--ui); }
 .parent h2 { font-size: 32px; } .parent h3 { font: 600 19px var(--ui); margin: 12px 0 6px; }

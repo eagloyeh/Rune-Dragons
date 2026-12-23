@@ -123,7 +123,7 @@ async function battle(cfg) {
       } else if (choice === 'catch') {
         const text = fill(pick(BIND_BY_LEVEL[cfg.level]));
         const r = await typeChallenge({ text, limit: timeLimit(text, cfg.level, mult * 1.1), label: `Friendship spell for ${monName(foe)}`, tone: 'heal' });
-        record(cfg.level, r);
+        record(cfg.level, r, 'strong');
         if (r.success) {
           Sound.fx('catch'); B.foe.caught = performance.now(); await sleep(1100);
           const have = party.find(m => m.sp === foe.sp);
@@ -135,7 +135,7 @@ async function battle(cfg) {
         const move = moves.find(m => m.value === choice);
         const text = phrase(cfg.level, choice);
         const r = await typeChallenge({ text, limit: timeLimit(text, cfg.level, mult), label: `${move.label}! Type the spell`, tone: S.el });
-        record(cfg.level, r);
+        record(cfg.level, r, choice);
         if (r.success) {
           let dmg = KIND[choice].dmg, notes = [];
           if (r.errors === 0) { dmg *= 1.25; notes.push('Perfect spelling!'); }

@@ -21,7 +21,8 @@ const saveGame = () => { if (G?.started) store.set(SAVE_KEY, G); };
 const saveOpts = () => store.set(OPT_KEY, Opts);
 function today() { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
 function dayStats() { return (Stats.days[today()] ||= { playSec: 0, typeMs: 0, chars: 0, hits: 0, misses: 0, ok: 0, fail: 0 }); }
-function record(level, r) {
+function record(level, r, kind = 'quick') {
+  earnStars(level, kind, r);
   const d = dayStats(), L = (Stats.levels[level] ||= { ok: 0, fail: 0, hits: 0, misses: 0, typeMs: 0, chars: 0 });
   for (const o of [d, L]) { o.ok += r.success ? 1 : 0; o.fail += r.success ? 0 : 1; o.hits += r.hits; o.misses += r.errors; o.typeMs += r.typeMs; o.chars += r.speedChars; }
   for (const [k, v] of Object.entries(r.keys)) { const s = (Stats.keys[k] ||= { hit: 0, miss: 0 }); s.hit += v.hit; s.miss += v.miss; }

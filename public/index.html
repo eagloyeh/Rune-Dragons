@@ -119,6 +119,15 @@ h1 span { display: block; font-size: 34px; color: var(--paper); text-shadow: 0 3
 .cert h2 { font-size: 54px; color: #a4461f; } .cert .big { font-size: 40px; }
 .cert .sprites img { width: 72px; height: 72px; image-rendering: pixelated; }
 .stars { font-size: 56px; color: #d99a00; }
+.menu.row { width: max-content; } .menu.row .item { white-space: nowrap; }
+.menu.row .menu-list { grid-template-columns: repeat(4, auto); }
+.note { width: max-content; max-width: 640px; } .note .menu-title { font-weight: 400; } .note small { font-size: 18px; }
+.code { font: 700 30px/1.7 var(--type); white-space: nowrap; color: #a4461f; user-select: text; -webkit-user-select: text; }
+.board { left: 90px; right: 90px; top: 14px; bottom: 94px; padding: 12px 22px; display: flex; flex-direction: column; gap: 8px; text-align: center; }
+.board h2 { font-size: 32px; } .board p { font-size: 17px; }
+.board .rows { flex: 1; overflow: auto; } .board table { font-size: 21px; } .board th { font-size: 16px; position: sticky; top: 0; background: var(--paper); }
+.board td { padding: 1px 8px; } .board img { display: block; width: 44px; height: 44px; image-rendering: pixelated; }
+.board .me { background: #ffeec0; } .board b { color: #8a5a00; }
 .parent { inset: 14px; padding: 14px 20px; overflow: auto; font-family: var(--ui); font-size: 17px; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .parent header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-family: var(--ui); }
 .parent h2 { font-size: 32px; } .parent h3 { font: 600 19px var(--ui); margin: 12px 0 6px; }
@@ -952,7 +961,8 @@ const saveGame = () => { if (G?.started) store.set(SAVE_KEY, G); };
 const saveOpts = () => store.set(OPT_KEY, Opts);
 function today() { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
 function dayStats() { return (Stats.days[today()] ||= { playSec: 0, typeMs: 0, chars: 0, hits: 0, misses: 0, ok: 0, fail: 0 }); }
-function record(level, r) {
+function record(level, r, kind = 'quick') {
+  earnStars(level, kind, r);
   const d = dayStats(), L = (Stats.levels[level] ||= { ok: 0, fail: 0, hits: 0, misses: 0, typeMs: 0, chars: 0 });
   for (const o of [d, L]) { o.ok += r.success ? 1 : 0; o.fail += r.success ? 0 : 1; o.hits += r.hits; o.misses += r.errors; o.typeMs += r.typeMs; o.chars += r.speedChars; }
   for (const [k, v] of Object.entries(r.keys)) { const s = (Stats.keys[k] ||= { hit: 0, miss: 0 }); s.hit += v.hit; s.miss += v.miss; }
@@ -1182,6 +1192,150 @@ function typeChallenge({ text, limit = 0, label = '', tone = '', untimed = false
   });
 }
 
+/* Nicknames are picked from these lists, never typed, so no real names reach the server. */
+const NICK_FIRST = ['Brave', 'Sunny', 'Swift', 'Lucky', 'Clever', 'Mighty', 'Happy', 'Cosmic', 'Golden', 'Silver', 'Jolly', 'Fuzzy', 'Misty', 'Starry', 'Bouncy', 'Frosty'];
+const NICK_LAST = ['Fox', 'Owl', 'Otter', 'Panda', 'Tiger', 'Koala', 'Falcon', 'Turtle', 'Dolphin', 'Badger', 'Rabbit', 'Lynx', 'Puffin', 'Gecko', 'Wizard', 'Knight'];
+
+/* Friends leaderboard: stars earned here are sent to a small server, grouped by secret code. */
+
+const FRIENDS_KEY = 'runedragons.friends.v1';
+let F = store.get(FRIENDS_KEY); // { code, id, token, nick, pending, sending }
+const saveFriends = () => F ? store.set(FRIENDS_KEY, F) : store.del(FRIENDS_KEY);
+const noStars = () => ({ stars: 0, spells: 0, perfect: 0 });
+const KIND_STARS = { quick: 1, strong: 2, mega: 3 };
+
+// Stars are measured against the player's own typing level, so beginners and fast typists earn alike.
+function ownLevel() {
+  if (!G) return 0;
+  return G.cycle && !G.finished ? G.chapter : Math.min(G.unlocked || 0, LEVELS.length - 1);
+}
+function starsFor(level, kind, r) {
+  if (!r.success) return 0;
+  return level < ownLevel() ? 1 : KIND_STARS[kind] + (r.errors === 0 ? 1 : 0);
+}
+function earnStars(level, kind, r) {
+  if (!F || !r.success) return;
+  F.pending.stars += starsFor(level, kind, r); F.pending.spells++; F.pending.perfect += r.errors === 0 ? 1 : 0;
+  saveFriends();
+}
+
+async function api(path, body) {
+  try {
+    const r = await fetch('/api/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+    const d = await r.json();
+    return r.ok ? d : { error: d.error || 'offline' };
+  } catch (e) { return { error: 'offline' }; }
+}
+const leadSprite = () => G?.party?.[G.active]?.sp || '';
+
+let syncing = null;
+function syncFriends() { return syncing ||= doSync().finally(() => { syncing = null; }); }
+async function doSync() {
+  if (!F) return { error: 'not-member' };
+  if (!F.sending && F.pending.spells) {
+    // the server takes at most 2000 spells at once
+    const p = F.pending, spells = Math.min(p.spells, 2000);
+    F.sending = { id: crypto.randomUUID(), spells, perfect: Math.min(p.perfect, spells), stars: Math.min(p.stars, spells * 4) };
+    F.pending = noStars(); saveFriends();
+  }
+  const was = F, batch = F.sending;
+  const r = await api('sync', { code: F.code, id: F.id, token: F.token, sprite: leadSprite(), batch });
+  if (F !== was) return { error: 'offline' }; // left or loaded a backup meanwhile
+  if (r.error === 'not-member') { F = null; saveFriends(); }
+  else if (!r.error) { F.sending = null; saveFriends(); if (F.pending.spells) return doSync(); }
+  return r;
+}
+setInterval(() => { if (F && !document.hidden && (F.pending.spells || F.sending)) syncFriends(); }, 60000);
+
+const FRIEND_ERRORS = {
+  offline: 'The leaderboard cannot be reached. It needs the internet and the game\'s website. Your stars are kept safe.',
+  'no-group': 'No group has that code. Check each word and number.',
+  full: 'That group is full.',
+  'slow-down': 'Too many tries. Wait one minute, then try again.',
+  'not-member': 'You are not in this group any more.',
+};
+const friendError = e => FRIEND_ERRORS[e] || 'Something went wrong. Please try again.';
+
+function askCode() {
+  return new Promise(res => {
+    const box = el('div', 'panel center name', '<h2>Type the secret code</h2><input maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="fox-moon-cake-1234" aria-label="Secret code"><p>Enter to join · Esc to go back</p>');
+    UI().appendChild(box);
+    const input = box.querySelector('input'); input.style.cssText = 'width:600px;font-size:28px'; input.focus();
+    const off = pushKeys(e => { if (e.key === 'Escape') done(null); });
+    const done = v => { off(); input.blur(); box.remove(); res(v); };
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && input.value.trim()) { e.stopPropagation(); done(input.value.trim()); }
+      if (e.key === 'Escape') { e.stopPropagation(); done(null); }
+    });
+  });
+}
+async function askNick(note = '') {
+  for (;;) {
+    const names = new Set(); while (names.size < 6) names.add(`${pick(NICK_FIRST)} ${pick(NICK_LAST)}`);
+    const n = await menu([...[...names].map(v => ({ label: v, value: v })), { label: 'More names', value: 'more' }, { label: 'Back', value: '' }],
+      { title: `${note}Choose your secret nickname`, cls: 'center grid', cancel: '' });
+    if (n !== 'more') return n;
+  }
+}
+const friendNote = title => menu([{ label: 'OK', value: 1 }], { title, cls: 'center note', cancel: 1 });
+
+async function friendsBoard() {
+  abandon(); Scene.mode = 'title';
+  if (!F) {
+    const c = await menu([
+      { label: 'Join my friends', sub: 'I have a secret code', value: 'join' },
+      { label: 'Start a new group', sub: 'Get a code to share', value: 'create' },
+      { label: 'Back', value: '' }], { title: 'Friends leaderboard', cls: 'center', cancel: '' });
+    if (!c) return showTitle();
+    const code = c === 'join' ? await askCode() : null;
+    if (c === 'join' && !code) return friendsBoard();
+    let note = '';
+    for (;;) {
+      const nick = await askNick(note); if (!nick) return friendsBoard();
+      const e = epoch, r = await api(c, { nick, code, sprite: leadSprite(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      if (e !== epoch) return;
+      if (r.error === 'nick-taken') { note = `${nick} is taken.<br>`; continue; }
+      if (r.error) { await friendNote(friendError(r.error)); return friendsBoard(); }
+      F = { code: r.code, id: r.id, token: r.token, nick: r.nick, pending: noStars(), sending: null }; saveFriends();
+      Sound.fx('level');
+      if (c === 'create') await showCode();
+      break;
+    }
+  }
+  return showBoard();
+}
+const showCode = () => friendNote(`Secret code<br><span class="code">${esc(F.code)}</span><br><small>Share it only with friends you know.<br>They choose Friends, then Join my friends.</small>`);
+
+async function showBoard() {
+  const e = epoch, wait = el('div', 'popup', 'Counting stars...'); UI().appendChild(wait);
+  // a sync already running may have left before the newest stars, so send again
+  if (syncing) await syncing;
+  const r = await syncFriends();
+  if (e !== epoch) return;
+  wait.remove();
+  if (r.error) { await friendNote(friendError(r.error)); return showTitle(); }
+  const box = el('div', 'panel board', `<h2>Stars this week</h2><div class="rows"><table>
+    <tr><th></th><th></th><th>Speller</th><th>Stars</th><th>Perfect</th><th>Days</th><th>All time</th></tr>
+    ${r.players.map((p, i) => `<tr class="${p.me ? 'me' : ''}"><td>${i + 1}</td><td>${Object.hasOwn(SPECIES, p.sprite) ? `<img src="${creatureSprite(p.sprite, true).toDataURL()}" alt="">` : ''}</td>
+      <td>${esc(p.nick)}${p.me ? ' (you)' : ''}</td><td><b>★ ${p.week}</b></td><td>${p.perfect}</td><td>${p.days}</td><td>${p.total}</td></tr>`).join('')}</table></div>
+    <p>Longer spells and perfect spelling earn more stars. A new race starts every Monday.</p>`);
+  UI().appendChild(box);
+  box.querySelector('.me')?.scrollIntoView({ block: 'nearest' });
+  const c = await menu([{ label: 'Back', value: '' }, { label: 'Refresh', value: 'again' }, { label: 'Secret code', value: 'code' }, { label: 'Leave', value: 'leave' }], { cls: 'bottom row', cancel: '' });
+  box.remove();
+  if (c === 'again') return showBoard();
+  if (c === 'code') { await showCode(); return showBoard(); }
+  if (c === 'leave') {
+    const ok = await menu([{ label: 'No, stay', value: false }, { label: 'Yes, leave', sub: 'Your stars on this board are erased', value: true }], { title: 'Leave this group?', cls: 'center', cancel: false });
+    if (!ok) return showBoard();
+    const e2 = epoch, gone = await api('leave', { code: F.code, id: F.id, token: F.token });
+    if (e2 !== epoch) return;
+    if (gone.error && gone.error !== 'not-member') { await friendNote(friendError(gone.error)); return showBoard(); }
+    F = null; saveFriends(); return friendsBoard();
+  }
+  return showTitle();
+}
+
 /* Turn-based typing battles. */
 
 const KIND = {
@@ -1307,7 +1461,7 @@ async function battle(cfg) {
       } else if (choice === 'catch') {
         const text = fill(pick(BIND_BY_LEVEL[cfg.level]));
         const r = await typeChallenge({ text, limit: timeLimit(text, cfg.level, mult * 1.1), label: `Friendship spell for ${monName(foe)}`, tone: 'heal' });
-        record(cfg.level, r);
+        record(cfg.level, r, 'strong');
         if (r.success) {
           Sound.fx('catch'); B.foe.caught = performance.now(); await sleep(1100);
           const have = party.find(m => m.sp === foe.sp);
@@ -1319,7 +1473,7 @@ async function battle(cfg) {
         const move = moves.find(m => m.value === choice);
         const text = phrase(cfg.level, choice);
         const r = await typeChallenge({ text, limit: timeLimit(text, cfg.level, mult), label: `${move.label}! Type the spell`, tone: S.el });
-        record(cfg.level, r);
+        record(cfg.level, r, choice);
         if (r.success) {
           let dmg = KIND[choice].dmg, notes = [];
           if (r.errors === 0) { dmg *= 1.25; notes.push('Perfect spelling!'); }
@@ -1751,6 +1905,7 @@ async function titleMenu() {
   if (G?.finished) items.push({ label: 'New Quest+', sub: 'Story again, faster timers', value: 'plus' });
   items.push({ label: 'Training hall', sub: 'Practise one skill', value: 'train' });
   items.push({ label: 'Dragon arena', sub: 'Endless duels', value: 'arena' });
+  items.push({ label: 'Friends', sub: F ? `Leaderboard · ${F.nick}` : 'Leaderboard', value: 'friends' });
   items.push({ label: 'Parent corner', sub: 'Progress and settings', value: 'parent' });
   const c = await menu(items, { cls: 'titlemenu' });
   head.remove();
@@ -1771,6 +1926,7 @@ async function titleMenu() {
   }
   if (c === 'train') return trainingHall();
   if (c === 'arena') return arena();
+  if (c === 'friends') return friendsBoard();
   if (c === 'parent') return parentCorner();
 }
 
@@ -1854,7 +2010,7 @@ async function trainingHall() {
     const kind = i < 4 ? 'quick' : i < 8 ? 'strong' : 'mega';
     const text = phrase(lv, kind);
     const r = await typeChallenge({ text, limit: timeLimit(text, lv, 1.05 - i * 0.025), label: `Spell ${i + 1} of 10 · ★ ${good}`, tone: 'star' });
-    record(lv, r);
+    record(lv, r, kind);
     sum.chars += r.speedChars; sum.typeMs += r.typeMs; sum.hits += r.hits; sum.misses += r.errors;
     if (r.success) { good++; Sound.fx('success'); await popup(r.errors ? 'Got it!' : 'Perfect!', 450); }
     else { Sound.fx('fail'); await popup('Time ran out', 650); }
@@ -1946,13 +2102,14 @@ async function parentCorner(tab = 'report') {
         <p><textarea rows="5" placeholder="Paste a backup code here"></textarea></p>
         <p><button class="load">Load this code</button> <span class="msg"></span></p>
         <p class="danger-zone"><button class="wipe">Erase all progress</button></p>`;
-      body.querySelector('.mk').onclick = e => { const code = btoa(unescape(encodeURIComponent(JSON.stringify({ G, Stats, Opts })))); body.querySelector('textarea').value = code; copy(code, e.target); };
+      body.querySelector('.mk').onclick = e => { const code = btoa(unescape(encodeURIComponent(JSON.stringify({ G, Stats, Opts, F })))); body.querySelector('textarea').value = code; copy(code, e.target); };
       body.querySelector('.load').onclick = () => {
         const msg = body.querySelector('.msg');
         try {
           const d = JSON.parse(decodeURIComponent(escape(atob(body.querySelector('textarea').value.trim()))));
           if (!d.Stats || (d.G && !Array.isArray(d.G.party))) throw new Error('shape');
           G = d.G; Stats = d.Stats; Object.assign(Opts, d.Opts);
+          if (d.F?.token && d.F.pending) { F = d.F; saveFriends(); }
           if (G) saveGame(); else store.del(SAVE_KEY); store.set(STATS_KEY, Stats); saveOpts();
           msg.textContent = 'Loaded. Close this window to play.';
         } catch (e) { msg.textContent = 'That code is incomplete. Copy the whole code and try again.'; }
@@ -1960,6 +2117,7 @@ async function parentCorner(tab = 'report') {
       let armed = false;
       body.querySelector('.wipe').onclick = e => {
         if (!armed) { armed = true; e.target.textContent = 'Click again to erase everything'; return; }
+        if (F) { api('leave', { code: F.code, id: F.id, token: F.token }); F = null; saveFriends(); }
         store.del(SAVE_KEY); store.del(STATS_KEY); G = null; Stats = emptyStats(); off(); showTitle();
       };
     }

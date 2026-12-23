@@ -1,0 +1,139 @@
+/* Friends leaderboard API. Each secret group code is its own Durable Object. */
+import { DurableObject } from 'cloudflare:workers';
+import { NICK_FIRST, NICK_LAST } from '../src/names.js';
+
+const WORDS = 'apple arrow bear bell bird boat book bridge cake candle castle cloud comet corn crown daisy drum eagle feather fern fire fish flute forest fox frog garden gem hill honey island jungle kite lake lamp leaf lemon lion maple melon moon mountain ocean otter owl peach pearl pepper piano pine planet pond rain river robin rocket rose seed shell snow star sun tiger tree'.split(' ');
+const CODE_RE = /^[a-z]{3,8}-[a-z]{3,8}-[a-z]{3,8}-\d{4}$/;
+const MAX_PLAYERS = 40, MAX_SPELLS = 2000, MAX_STARS_PER_SPELL = 4, MAX_STARS_PER_DAY = 5000;
+
+const rand = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+const newCode = () => `${WORDS[rand(WORDS.length)]}-${WORDS[rand(WORDS.length)]}-${WORDS[rand(WORDS.length)]}-${1000 + rand(9000)}`;
+const cleanCode = s => typeof s === 'string' ? s.trim().toLowerCase().replace(/[\s-]+/g, '-').slice(0, 40) : '';
+const goodNick = s => { const [a, b, extra] = String(s).split(' '); return !extra && NICK_FIRST.includes(a) && NICK_LAST.includes(b); };
+const goodSprite = s => typeof s === 'string' && /^[a-z]{1,16}$/.test(s) ? s : '';
+const whole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+const goodZone = z => { try { new Intl.DateTimeFormat('en-CA', { timeZone: z }); return typeof z === 'string'; } catch { return false; } };
+const fail = (status, error) => ({ status, error });
+
+/** Monday of the week holding a YYYY-MM-DD date. */
+export function mondayOf(day) {
+  const d = new Date(day + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+  return d.toISOString().slice(0, 10);
+}
+
+export class Group extends DurableObject {
+  constructor(ctx, env) { super(ctx, env); this.sql = ctx.storage.sql; }
+
+  // A wrong code must not leave anything stored, so tables exist only once a group is created.
+  exists() { return this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'players'").toArray().length > 0; }
+
+  create(zone) {
+    if (this.exists()) return false;
+    this.sql.exec(`
+      CREATE TABLE info (zone TEXT NOT NULL);
+      CREATE TABLE players (id TEXT PRIMARY KEY, token TEXT NOT NULL, nick TEXT NOT NULL UNIQUE, sprite TEXT NOT NULL, batch TEXT NOT NULL DEFAULT '');
+      CREATE TABLE days (player TEXT NOT NULL, day TEXT NOT NULL, stars INTEGER NOT NULL, spells INTEGER NOT NULL, perfect INTEGER NOT NULL, PRIMARY KEY (player, day));
+    `);
+    this.sql.exec('INSERT INTO info VALUES (?)', zone);
+    return true;
+  }
+
+  join(nick, sprite) {
+    if (!this.exists()) return fail(404, 'no-group');
+    const { n } = this.sql.exec('SELECT COUNT(*) AS n FROM players').one();
+    if (n >= MAX_PLAYERS) return fail(409, 'full');
+    if (this.sql.exec('SELECT 1 FROM players WHERE nick = ?', nick).toArray().length) return fail(409, 'nick-taken');
+    const id = crypto.randomUUID(), token = crypto.randomUUID();
+    this.sql.exec('INSERT INTO players (id, token, nick, sprite) VALUES (?, ?, ?, ?)', id, token, nick, sprite);
+    return { status: 200, id, token, nick };
+  }
+
+  player(id, token) {
+    if (!this.exists()) return null;
+    return this.sql.exec('SELECT * FROM players WHERE id = ? AND token = ?', id, token).toArray()[0] || null;
+  }
+
+  today() { return new Intl.DateTimeFormat('en-CA', { timeZone: this.sql.exec('SELECT zone FROM info').one().zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+
+  sync(id, token, sprite, batch) {
+    const p = this.player(id, token);
+    if (!p) return fail(401, 'not-member');
+    const day = this.today();
+    // A batch sent twice (after a lost reply) counts once.
+    if (batch && batch.id !== p.batch) {
+      this.sql.exec(`INSERT INTO days VALUES (?, ?, ?, ?, ?) ON CONFLICT (player, day) DO UPDATE SET
+        stars = MIN(stars + excluded.stars, ?), spells = spells + excluded.spells, perfect = perfect + excluded.perfect`,
+        id, day, Math.min(batch.stars, MAX_STARS_PER_DAY), batch.spells, batch.perfect, MAX_STARS_PER_DAY);
+      this.sql.exec('UPDATE players SET batch = ? WHERE id = ?', batch.id, id);
+    }
+    if (sprite && sprite !== p.sprite) this.sql.exec('UPDATE players SET sprite = ? WHERE id = ?', sprite, id);
+    const monday = mondayOf(day);
+    const players = this.sql.exec(`SELECT p.id = ? AS me, p.nick, p.sprite,
+        COALESCE(SUM(CASE WHEN d.day >= ? THEN d.stars END), 0) AS week,
+        COALESCE(SUM(CASE WHEN d.day >= ? THEN d.perfect END), 0) AS perfect,
+        COUNT(CASE WHEN d.day >= ? THEN 1 END) AS days,
+        COALESCE(SUM(d.stars), 0) AS total
+      FROM players p LEFT JOIN days d ON d.player = p.id
+      GROUP BY p.id ORDER BY week DESC, perfect DESC, total DESC, p.nick`, id, monday, monday, monday).toArray();
+    return { status: 200, players };
+  }
+
+  leave(id, token) {
+    if (!this.player(id, token)) return fail(401, 'not-member');
+    this.sql.exec('DELETE FROM days WHERE player = ?', id);
+    this.sql.exec('DELETE FROM players WHERE id = ?', id);
+    return { status: 200 };
+  }
+}
+
+function readBatch(b) {
+  if (b == null) return null;
+  const ok = typeof b === 'object' && typeof b.id === 'string' && /^[\w-]{8,40}$/.test(b.id) && whole(b.spells, MAX_SPELLS)
+    && whole(b.perfect, b.spells) && whole(b.stars, b.spells * MAX_STARS_PER_SPELL);
+  return ok ? { id: b.id, stars: b.stars, spells: b.spells, perfect: b.perfect } : undefined;
+}
+
+async function handle(path, body, env, ip) {
+  if (path === '/api/create' || path === '/api/join') {
+    if (!(await env.JOIN_LIMIT.limit({ key: ip })).success) return fail(429, 'slow-down');
+    if (!goodNick(body.nick)) return fail(400, 'bad-nick');
+    const sprite = goodSprite(body.sprite);
+    if (path === '/api/join') {
+      const code = cleanCode(body.code);
+      if (!CODE_RE.test(code)) return fail(404, 'no-group');
+      return { ...await env.GROUPS.getByName(code).join(body.nick, sprite), code };
+    }
+    const zone = goodZone(body.zone) ? body.zone : 'UTC';
+    for (let i = 0; i < 5; i++) {
+      const code = newCode(), group = env.GROUPS.getByName(code);
+      if (await group.create(zone)) return { ...await group.join(body.nick, sprite), code };
+    }
+    return fail(500, 'try-again');
+  }
+  if (path === '/api/sync' || path === '/api/leave') {
+    if (!(await env.SYNC_LIMIT.limit({ key: ip })).success) return fail(429, 'slow-down');
+    const code = cleanCode(body.code), { id, token } = body;
+    if (!CODE_RE.test(code) || typeof id !== 'string' || typeof token !== 'string') return fail(401, 'not-member');
+    const group = env.GROUPS.getByName(code);
+    if (path === '/api/leave') return group.leave(id, token);
+    const batch = readBatch(body.batch);
+    if (batch === undefined) return fail(400, 'bad-batch');
+    return group.sync(id, token, goodSprite(body.sprite), batch);
+  }
+  return fail(404, 'not-found');
+}
+
+export default {
+  async fetch(request, env) {
+    const reply = ({ status, ...data }) => Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
+    const { pathname } = new URL(request.url);
+    if (!pathname.startsWith('/api/')) return new Response('Not found', { status: 404 });
+    if (request.method !== 'POST') return reply(fail(405, 'post-only'));
+    const text = await request.text();
+    let body;
+    try { body = text.length < 2000 ? JSON.parse(text) : null; } catch { body = null; }
+    if (!body || typeof body !== 'object') return reply(fail(400, 'bad-request'));
+    return reply(await handle(pathname, body, env, request.headers.get('cf-connecting-ip') || 'local'));
+  },
+};

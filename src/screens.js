@@ -17,6 +17,7 @@ async function titleMenu() {
   if (G?.finished) items.push({ label: 'New Quest+', sub: 'Story again, faster timers', value: 'plus' });
   items.push({ label: 'Training hall', sub: 'Practise one skill', value: 'train' });
   items.push({ label: 'Dragon arena', sub: 'Endless duels', value: 'arena' });
+  items.push({ label: 'Friends', sub: F ? `Leaderboard · ${F.nick}` : 'Leaderboard', value: 'friends' });
   items.push({ label: 'Parent corner', sub: 'Progress and settings', value: 'parent' });
   const c = await menu(items, { cls: 'titlemenu' });
   head.remove();
@@ -37,6 +38,7 @@ async function titleMenu() {
   }
   if (c === 'train') return trainingHall();
   if (c === 'arena') return arena();
+  if (c === 'friends') return friendsBoard();
   if (c === 'parent') return parentCorner();
 }
 
@@ -120,7 +122,7 @@ async function trainingHall() {
     const kind = i < 4 ? 'quick' : i < 8 ? 'strong' : 'mega';
     const text = phrase(lv, kind);
     const r = await typeChallenge({ text, limit: timeLimit(text, lv, 1.05 - i * 0.025), label: `Spell ${i + 1} of 10 · ★ ${good}`, tone: 'star' });
-    record(lv, r);
+    record(lv, r, kind);
     sum.chars += r.speedChars; sum.typeMs += r.typeMs; sum.hits += r.hits; sum.misses += r.errors;
     if (r.success) { good++; Sound.fx('success'); await popup(r.errors ? 'Got it!' : 'Perfect!', 450); }
     else { Sound.fx('fail'); await popup('Time ran out', 650); }
@@ -212,13 +214,14 @@ async function parentCorner(tab = 'report') {
         <p><textarea rows="5" placeholder="Paste a backup code here"></textarea></p>
         <p><button class="load">Load this code</button> <span class="msg"></span></p>
         <p class="danger-zone"><button class="wipe">Erase all progress</button></p>`;
-      body.querySelector('.mk').onclick = e => { const code = btoa(unescape(encodeURIComponent(JSON.stringify({ G, Stats, Opts })))); body.querySelector('textarea').value = code; copy(code, e.target); };
+      body.querySelector('.mk').onclick = e => { const code = btoa(unescape(encodeURIComponent(JSON.stringify({ G, Stats, Opts, F })))); body.querySelector('textarea').value = code; copy(code, e.target); };
       body.querySelector('.load').onclick = () => {
         const msg = body.querySelector('.msg');
         try {
           const d = JSON.parse(decodeURIComponent(escape(atob(body.querySelector('textarea').value.trim()))));
           if (!d.Stats || (d.G && !Array.isArray(d.G.party))) throw new Error('shape');
           G = d.G; Stats = d.Stats; Object.assign(Opts, d.Opts);
+          if (d.F?.token && d.F.pending) { F = d.F; saveFriends(); }
           if (G) saveGame(); else store.del(SAVE_KEY); store.set(STATS_KEY, Stats); saveOpts();
           msg.textContent = 'Loaded. Close this window to play.';
         } catch (e) { msg.textContent = 'That code is incomplete. Copy the whole code and try again.'; }
@@ -226,6 +229,7 @@ async function parentCorner(tab = 'report') {
       let armed = false;
       body.querySelector('.wipe').onclick = e => {
         if (!armed) { armed = true; e.target.textContent = 'Click again to erase everything'; return; }
+        if (F) { api('leave', { code: F.code, id: F.id, token: F.token }); F = null; saveFriends(); }
         store.del(SAVE_KEY); store.del(STATS_KEY); G = null; Stats = emptyStats(); off(); showTitle();
       };
     }

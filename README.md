@@ -17,9 +17,17 @@ Source is in `src/`. To rebuild `public/index.html`:
     npm install
     python3 build.py
 
+## Friends leaderboard
+
+Players join a group with a secret code and a picked nickname (never typed). The server in `server/` stores only
+nicknames, a dragon picture and daily star counts. Each group is one Durable Object.
+Stars are measured against each player's own typing level. Weeks start on Monday in the time zone of whoever made the group.
+
+To try it locally, run `npx wrangler dev --port 8799`, then `node --test test/friends.test.mjs`.
+
 ## Hosting
 
-`wrangler.jsonc` serves the `public/` folder as a Cloudflare Worker with static assets.
+`wrangler.jsonc` deploys the `public/` folder and the leaderboard server as one Cloudflare Worker.
 
 ## Fonts
 
