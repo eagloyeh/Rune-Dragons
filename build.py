@@ -12,7 +12,7 @@ def face(family, pkg, weight):
     return f"@font-face{{font-family:'{family}';font-weight:{weight};src:url(data:font/woff2;base64,{b64}) format('woff2')}}"
 
 
-css = ''.join([face('Pixelify', 'pixelify-sans', w) for w in (400, 700)]
+css = ''.join([face('Andika', 'andika', w) for w in (400, 700)]
               + [face('HyperMono', 'atkinson-hyperlegible-mono', w) for w in (400, 700)])
 css += (root / 'src/style.css').read_text()
 js = '\n'.join((root / 'src' / f'{n}.js').read_text().replace("'use strict';", '')

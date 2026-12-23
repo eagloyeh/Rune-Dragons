@@ -23,4 +23,4 @@ Source is in `src/`. To rebuild `public/index.html`:
 
 ## Fonts
 
-Pixelify Sans and Atkinson Hyperlegible Mono, under the licenses in `licenses/`.
+Andika and Atkinson Hyperlegible Mono, under the licenses in `licenses/`.
