@@ -28,7 +28,8 @@ body = f"""<title>Rune Dragons</title>
 boot();
 </script>
 """
-(root / 'index.html').write_text(
+(root / 'public').mkdir(exist_ok=True)
+(root / 'public' / 'index.html').write_text(
     '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
     '<meta name="viewport" content="width=device-width,initial-scale=1">\n</head>\n<body>\n'
     + body + '</body>\n</html>\n')
