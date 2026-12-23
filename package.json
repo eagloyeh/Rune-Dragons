@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@fontsource/atkinson-hyperlegible-mono": "^5.3.1",
+    "@fontsource/pixelify-sans": "^5.3.1"
+  }
+}
