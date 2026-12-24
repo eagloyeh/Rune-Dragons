@@ -182,7 +182,9 @@ function phrase(level, kind) {
 }
 
 /* ---------- the typing challenge ---------- */
-function typeChallenge({ text, limit = 0, label = '', tone = '', untimed = false }) {
+// ctl lets a caller watch and steer it: ctl.paused, ctl.over, ctl.hold(on) sets it aside for a while, ctl.stop(note) ends it with null.
+// wait: ignore keys for this many ms, for a spell that appears while someone is typing another one.
+function typeChallenge({ text, limit = 0, label = '', tone = '', untimed = false, wait = 0, ctl = {} }) {
   return new Promise(res => {
     const e = epoch;
     const box = el('div', 'typing ' + tone + (untimed ? ' untimed' : ''));
@@ -195,15 +197,22 @@ function typeChallenge({ text, limit = 0, label = '', tone = '', untimed = false
     const kb = Opts.guide ? buildKeyboard() : null;
     if (kb) box.appendChild(kb.node); else box.classList.add('noguide');
     UI().appendChild(box);
-    let i = 0, errors = 0, used = 0, last = performance.now(), paused = false, first = null, lastTick = 99, over = false;
+    let i = 0, errors = 0, used = 0, last = performance.now(), paused = false, first = null, lastTick = 99, over = false, holding = false, deaf = performance.now() + wait;
     const keys = {};
     const cur = () => {
       spans.forEach((s, k) => s.classList.toggle('cur', k === i));
       const h = kb ? kb.show(text[i]) : '';
       hint.textContent = h ? 'Use your ' + h : '';
     };
+    const quiet = () => { over = ctl.over = true; clearInterval(loop); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('blur', onBlur); };
+    ctl.hold = on => { if (over || on === holding) return; holding = box.hidden = on; last = performance.now(); if (!on) deaf = last + 500; };
+    ctl.stop = note => {
+      if (over) return; quiet(); box.querySelector('.veil')?.remove(); box.querySelector('.t-label').textContent = note;
+      // keep catching keys until the box is gone, so late ones do not land on what is behind it
+      setTimeout(() => { if (e !== epoch) return; off(); box.remove(); res(null); }, 700);
+    };
     const finish = success => {
-      if (over) return; over = true; off(); clearInterval(loop); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('blur', onBlur);
+      if (over) return; quiet(); off();
       box.classList.add(success ? 'won' : 'lost');
       const typeMs = first == null ? 0 : Math.max(250, used - first);
       const r = { success, errors, hits: i, typeMs, ms: used, limit, speedChars: first == null ? 0 : Math.max(0, i - 1), keys, chars: text.length };
@@ -211,7 +220,7 @@ function typeChallenge({ text, limit = 0, label = '', tone = '', untimed = false
       setTimeout(() => { if (e !== epoch) return; box.remove(); res(r); }, 420);
     };
     const setPaused = p => {
-      if (over || p === paused) return; paused = p; box.classList.toggle('paused', p);
+      if (over || holding || p === paused) return; paused = ctl.paused = p; box.classList.toggle('paused', p);
       if (p) {
         const veil = el('div', 'veil', '<b>Paused</b><span>Press Esc or click to keep going</span><button type="button" class="quit">Quit to title</button>');
         veil.onclick = ev => { if (ev.target.classList.contains('quit')) { saveGame(); showTitle(); } else setPaused(false); };
@@ -223,8 +232,8 @@ function typeChallenge({ text, limit = 0, label = '', tone = '', untimed = false
     const onBlur = () => setPaused(true);
     document.addEventListener('visibilitychange', onHide); window.addEventListener('blur', onBlur);
     const loop = setInterval(() => {
-      if (e !== epoch) { over = true; clearInterval(loop); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('blur', onBlur); return; }
-      const now = performance.now(); if (!paused) used += Math.min(now - last, 250); last = now;
+      if (e !== epoch) return quiet();
+      const now = performance.now(); if (!paused && !holding) used += Math.min(now - last, 250); last = now;
       if (untimed) return;
       const left = Math.max(0, limit - used);
       bar.style.width = (100 * left / limit) + '%';
@@ -235,7 +244,7 @@ function typeChallenge({ text, limit = 0, label = '', tone = '', untimed = false
     }, 50);
     const off = pushKeys(ev => {
       if (ev.key === 'Escape') return setPaused(!paused);
-      if (paused || over || ev.key.length !== 1 || ev.repeat) return;
+      if (paused || over || ev.key.length !== 1 || ev.repeat || performance.now() < deaf) return;
       const want = text[i];
       if (ev.getModifierState?.('CapsLock')) box.classList.add('caps'); else box.classList.remove('caps');
       const k = (keys[want] ||= { hit: 0, miss: 0 });

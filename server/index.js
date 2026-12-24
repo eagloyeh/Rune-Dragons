@@ -1,6 +1,7 @@
-/* Friends leaderboard API. Each secret group code is its own Durable Object. */
+/* Friends leaderboard and raid API. Each secret group code is its own Durable Object. */
 import { DurableObject } from 'cloudflare:workers';
 import { NICK_FIRST, NICK_LAST } from '../src/names.js';
+import { BOSSES, RAID, brief, joinRaid, leaveRaid, live, member, openRaid, readHits, startRaid, strike, tick, touch, view } from './raid.mjs';
 
 const WORDS = 'apple arrow bear bell bird boat book bridge cake candle castle cloud comet corn crown daisy drum eagle feather fern fire fish flute forest fox frog garden gem hill honey island jungle kite lake lamp leaf lemon lion maple melon moon mountain ocean otter owl peach pearl pepper piano pine planet pond rain river robin rocket rose seed shell snow star sun tiger tree'.split(' ');
 const CODE_RE = /^[a-z]{3,8}-[a-z]{3,8}-[a-z]{3,8}-\d{4}$/;
@@ -76,14 +77,70 @@ export class Group extends DurableObject {
         COALESCE(SUM(d.stars), 0) AS total
       FROM players p LEFT JOIN days d ON d.player = p.id
       GROUP BY p.id ORDER BY week DESC, perfect DESC, total DESC, p.nick`, id, monday, monday, monday).toArray();
-    return { status: 200, players };
+    return { status: 200, players, raid: this.raidNow(id) };
   }
 
   leave(id, token) {
     if (!this.player(id, token)) return fail(401, 'not-member');
+    const s = this.raids();
+    if (s.raid) { leaveRaid(s.raid, id, Date.now(), true); this.saveRaids(); }
     this.sql.exec('DELETE FROM days WHERE player = ?', id);
     this.sql.exec('DELETE FROM players WHERE id = ?', id);
     return { status: 200 };
+  }
+
+  /* One raid at a time, kept as one JSON row: raid = the current one, last = the one before, for players who are slow to see how it ended.
+     Groups made before raids existed have no such table; only a member opening a raid creates it. */
+  raids() {
+    if (!this.state) {
+      const has = this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raid'").toArray().length;
+      const row = has && this.sql.exec('SELECT state FROM raid').toArray()[0];
+      this.state = row ? JSON.parse(row.state) : { raid: null, last: null }; this.savedAt = Date.now(); this.saved = this.raidMark();
+    }
+    const s = this.state, now = Date.now();
+    if (s.raid) tick(s.raid, now);
+    if (s.raid?.phase === 'gone' || s.raid && !live(s.raid) && now - s.raid.over > RAID.KEEP) s.raid = null;
+    if (s.last && now - s.last.over > RAID.KEEP) s.last = null;
+    return s;
+  }
+  raidMark() { const r = this.state.raid; return r ? [r.id, r.phase, r.fed, r.charges, !!r.charge, r.charge?.by.length, r.hearts, r.players.length].join() : ''; }
+  // Quiet polls only move the last-seen times, so those are written every few seconds rather than every time.
+  saveRaids() {
+    const now = Date.now(), mark = this.raidMark();
+    if (mark === this.saved && (!mark || now - this.savedAt < 5000)) return;
+    this.sql.exec('CREATE TABLE IF NOT EXISTS raid (one INTEGER PRIMARY KEY, state TEXT NOT NULL)');
+    this.sql.exec('INSERT OR REPLACE INTO raid VALUES (1, ?)', JSON.stringify(this.state));
+    this.saved = mark; this.savedAt = now;
+  }
+  raidNow(id) { const s = this.raids(); this.saveRaids(); return brief(s.raid, id); }
+
+  raid(id, token, act, { boss, raid, hits }) {
+    const p = this.player(id, token);
+    if (!p) return fail(401, 'not-member');
+    const reply = this.raidAct(p, act, boss, raid, hits, Date.now());
+    this.saveRaids();
+    return reply;
+  }
+  raidAct(p, act, boss, raid, hits, now) {
+    const s = this.raids(), r = s.raid, show = x => ({ status: 200, raid: view(x, p.id, now) });
+    if (act === 'peek') return { status: 200, raid: brief(r, p.id) };
+    if (act === 'open') {
+      if (live(r)) return member(r, p.id) ? (touch(r, p.id, now), show(r)) : fail(409, 'raid-open');
+      if (r) s.last = r;
+      return show(s.raid = openRaid(crypto.randomUUID(), boss, p, now));
+    }
+    if (act === 'join') {
+      if (!live(r)) return fail(404, 'no-raid');
+      const error = joinRaid(r, p, now);
+      return error ? fail(409, error) : show(r);
+    }
+    const mine = [r, s.last].find(x => x && x.id === raid && member(x, p.id));
+    if (!mine) return fail(404, 'raid-gone');
+    if (act === 'leave') { leaveRaid(mine, p.id, now); return { status: 200 }; }
+    touch(mine, p.id, now);
+    if (act === 'start') { const error = startRaid(mine, p.id, now); if (error) return fail(409, error); }
+    else strike(mine, p.id, hits, now);
+    return show(mine);
   }
 }
 
@@ -120,6 +177,17 @@ async function handle(path, body, env, ip) {
     const batch = readBatch(body.batch);
     if (batch === undefined) return fail(400, 'bad-batch');
     return group.sync(id, token, goodSprite(body.sprite), batch);
+  }
+  if (path === '/api/raid') {
+    if (!(await env.RAID_LIMIT.limit({ key: ip })).success) return fail(429, 'slow-down');
+    const code = cleanCode(body.code), { id, token, act } = body;
+    if (!CODE_RE.test(code) || typeof id !== 'string' || typeof token !== 'string') return fail(401, 'not-member');
+    if (!['peek', 'open', 'join', 'start', 'poll', 'leave'].includes(act)) return fail(400, 'bad-raid');
+    if (act === 'open' && !(typeof body.boss === 'string' && Object.hasOwn(BOSSES, body.boss))) return fail(400, 'bad-boss');
+    if (['start', 'poll', 'leave'].includes(act) && !(typeof body.raid === 'string' && body.raid.length <= 40)) return fail(400, 'bad-raid');
+    const hits = readHits(body.hits);
+    if (!hits) return fail(400, 'bad-hits');
+    return env.GROUPS.getByName(code).raid(id, token, act, { boss: body.boss, raid: body.raid, hits });
   }
   return fail(404, 'not-found');
 }

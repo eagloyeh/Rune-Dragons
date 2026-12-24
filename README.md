@@ -25,6 +25,15 @@ Stars are measured against each player's own typing level. Weeks start on Monday
 
 To try it locally, run `npx wrangler dev --port 8799`, then `node --test test/friends.test.mjs`.
 
+## Boss raids
+
+From the friends leaderboard, 2 to 6 members of a group can fight one boss together, live. Everyone types at their own level.
+The rules live in `server/raid.mjs` and the server keeps the score. The game asks it for news every 1.5 seconds.
+The boss charges every 20 to 30 seconds, and at least two players must type a shield spell in time.
+At half health it puts on armour that only such a team shield can break, so nobody can win alone.
+
+Tests: `node --test test/raid.test.mjs`, with the same local server. Wait a minute between test files, because joining is limited.
+
 ## Hosting
 
 `wrangler.jsonc` deploys the `public/` folder and the leaderboard server as one Cloudflare Worker.

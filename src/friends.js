@@ -21,9 +21,9 @@ function earnStars(level, kind, r) {
   saveFriends();
 }
 
-async function api(path, body) {
+async function api(path, body, ms = 10000) {
   try {
-    const r = await fetch('/api/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+    const r = await fetch('/api/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
     const d = await r.json();
     return r.ok ? d : { error: d.error || 'offline' };
   } catch (e) { return { error: 'offline' }; }
@@ -55,6 +55,14 @@ const FRIEND_ERRORS = {
   full: 'That group is full.',
   'slow-down': 'Too many tries. Wait one minute, then try again.',
   'not-member': 'You are not in this group any more.',
+  'raid-open': 'A friend has just opened a raid. Choose Boss raid to join in!',
+  'raid-started': 'That raid has already started. You can join the next one.',
+  'raid-full': 'That raid is full. You can join the next one.',
+  'no-raid': 'That raid is over. You can open a new one.',
+  'raid-gone': 'You are not in that raid any more.',
+  'not-host': 'Only the player who opened the raid can start it now.',
+  'need-two': 'A raid needs at least two players.',
+  'raid-offline': 'The connection was lost. If the raid is still going, choose Boss raid to go back in.',
 };
 const friendError = e => FRIEND_ERRORS[e] || 'Something went wrong. Please try again.';
 
@@ -120,12 +128,14 @@ async function showBoard() {
     <tr><th></th><th></th><th>Speller</th><th>Stars</th><th>Perfect</th><th>Days</th><th>All time</th></tr>
     ${r.players.map((p, i) => `<tr class="${p.me ? 'me' : ''}"><td>${i + 1}</td><td>${Object.hasOwn(SPECIES, p.sprite) ? `<img src="${creatureSprite(p.sprite, true).toDataURL()}" alt="">` : ''}</td>
       <td>${esc(p.nick)}${p.me ? ' (you)' : ''}</td><td><b>★ ${p.week}</b></td><td>${p.perfect}</td><td>${p.days}</td><td>${p.total}</td></tr>`).join('')}</table></div>
-    <p>Longer spells and perfect spelling earn more stars. A new race starts every Monday.</p>`);
+    <p class="raidbar"></p><p>Longer spells and perfect spelling earn more stars. A new race starts every Monday.</p>`);
   UI().appendChild(box);
   box.querySelector('.me')?.scrollIntoView({ block: 'nearest' });
-  const c = await menu([{ label: 'Back', value: '' }, { label: 'Refresh', value: 'again' }, { label: 'Secret code', value: 'code' }, { label: 'Leave', value: 'leave' }], { cls: 'bottom row', cancel: '' });
+  watchRaid(box, r.raid);
+  const c = await menu([{ label: 'Back', value: '' }, { label: 'Boss raid', value: 'raid' }, { label: 'Refresh', value: 'again' }, { label: 'Secret code', value: 'code' }, { label: 'Leave', value: 'leave' }], { cls: 'bottom row', cancel: '' });
   box.remove();
   if (c === 'again') return showBoard();
+  if (c === 'raid') return enterRaid();
   if (c === 'code') { await showCode(); return showBoard(); }
   if (c === 'leave') {
     const ok = await menu([{ label: 'No, stay', value: false }, { label: 'Yes, leave', sub: 'Your stars on this board are erased', value: true }], { title: 'Leave this group?', cls: 'center', cancel: false });

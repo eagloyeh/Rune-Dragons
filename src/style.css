@@ -111,7 +111,7 @@ h1 span { display: block; font-size: 34px; color: var(--paper); text-shadow: 0 3
 .cert .sprites img { width: 72px; height: 72px; image-rendering: pixelated; }
 .stars { font-size: 56px; color: #d99a00; }
 .menu.row { width: max-content; } .menu.row .item { white-space: nowrap; }
-.menu.row .menu-list { grid-template-columns: repeat(4, auto); }
+.menu.row .menu-list { grid-auto-flow: column; }
 .note { width: max-content; max-width: 640px; } .note .menu-title { font-weight: 400; } .note small { font-size: 18px; }
 .code { font: 700 30px/1.7 var(--type); white-space: nowrap; color: #a4461f; user-select: text; -webkit-user-select: text; }
 .board { left: 90px; right: 90px; top: 14px; bottom: 94px; padding: 12px 22px; display: flex; flex-direction: column; gap: 8px; text-align: center; }
@@ -119,6 +119,23 @@ h1 span { display: block; font-size: 34px; color: var(--paper); text-shadow: 0 3
 .board .rows { flex: 1; overflow: auto; } .board table { font-size: 21px; } .board th { font-size: 16px; position: sticky; top: 0; background: var(--paper); }
 .board td { padding: 1px 8px; } .board img { display: block; width: 44px; height: 44px; image-rendering: pixelated; }
 .board .me { background: #ffeec0; } .board b { color: #8a5a00; }
+.board .raidbar.on { background: var(--gold); border-radius: 6px; font-weight: 700; font-size: 19px; padding: 3px 10px; }
+.menu.moves.four .menu-list { grid-template-columns: repeat(4, 1fr); } .menu.moves.four .item { font-size: 20px; } .menu.moves.four small { font-size: 15px; }
+.seats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.seats div, .team div { display: flex; align-items: center; gap: 8px; border: 3px solid #d9c99c; border-radius: 8px; padding: 2px 8px; min-width: 0; text-align: left; line-height: 1.15; }
+.seats .me { background: #ffeec0; } .seats .free { justify-content: center; border-style: dashed; color: #5b4a78; font-size: 18px; }
+.seats img { width: 60px; height: 60px; image-rendering: pixelated; } .seats small, .team small { display: block; font-size: 15px; }
+.lobby { left: 60px; right: 60px; top: 20px; bottom: 100px; padding: 14px 26px; display: flex; flex-direction: column; gap: 12px; text-align: center; font-size: 19px; }
+.lobby h2 { font-size: 34px; } .lobby .cols { flex: 1; grid-template-columns: 250px 1fr; align-items: center; } .lobby .seats div { height: 70px; } .lobby .boss img { width: 240px; height: 240px; image-rendering: pixelated; }
+.raidend { width: 640px; top: 42%; padding: 22px 28px; display: grid; gap: 12px; text-align: center; font-size: 21px; } .raidend h2 { font-size: 36px; color: #a4461f; }
+.raid .hearts { color: var(--bad); font-size: 26px; line-height: 1; } .raid .hearts s { color: #cbbd93; text-decoration: none; } .raid .clock { font-size: 22px; font-variant-numeric: tabular-nums; }
+.hp.armour { outline: 3px solid #8fb4d8; } .hp.armour i { background: #8fb4d8 !important; }
+.team { position: absolute; left: 14px; top: 74px; width: 440px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.team div { background: rgba(255, 248, 230, .93); color: var(--ink); border-color: var(--edge); height: 62px; box-sizing: border-box; font-size: 18px; }
+.team img { width: 54px; height: 54px; image-rendering: pixelated; } .team .me { background: #ffeec0; } .team .away { opacity: .5; } .team .shielded { border-color: var(--gold); box-shadow: 0 0 10px 3px var(--gold); }
+.charge { position: absolute; right: 18px; top: 86px; width: 332px; box-sizing: border-box; text-align: center; background: var(--bad); border: 3px solid var(--ink); border-radius: 8px; padding: 3px 8px; font-weight: 700; font-size: 19px; visibility: hidden; } .charge.on { visibility: visible; }
+.news { position: absolute; left: 14px; top: 286px; max-width: 640px; background: rgba(18, 11, 34, .85); border-radius: 8px; padding: 4px 14px; font-size: 20px; } .news:empty { display: none; }
+.raidnet { display: none; } .raidnet.on { display: block; position: absolute; left: 50%; top: 4px; transform: translateX(-50%); background: var(--bad); color: #fff; border-radius: 6px; padding: 3px 14px; font-size: 18px; z-index: 9; white-space: nowrap; }
 .parent { inset: 14px; padding: 14px 20px; overflow: auto; font-family: var(--ui); font-size: 17px; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .parent header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-family: var(--ui); }
 .parent h2 { font-size: 32px; } .parent h3 { font: 600 19px var(--ui); margin: 12px 0 6px; }
