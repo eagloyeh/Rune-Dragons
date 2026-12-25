@@ -121,6 +121,13 @@ h1 span { display: block; font-size: 34px; color: var(--paper); text-shadow: 0 3
 .board .me { background: #ffeec0; } .board b { color: #8a5a00; }
 .board .raidbar.on { background: var(--gold); border-radius: 6px; font-weight: 700; font-size: 19px; padding: 3px 10px; }
 .menu.moves.four .menu-list { grid-template-columns: repeat(4, 1fr); } .menu.moves.four .item { font-size: 20px; } .menu.moves.four small { font-size: 15px; }
+.menu.dragons .menu-list { grid-template-columns: repeat(3, 1fr); width: 800px; } .menu.dragons img { float: left; width: 52px; height: 52px; margin-right: 8px; image-rendering: pixelated; }
+.duel .breath { height: 7px; background: #cbbd93; border-radius: 4px; margin-top: 5px; overflow: hidden; } .duel .breath i { display: block; height: 100%; background: #3f8fe0; }
+.duel .clock { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); background: var(--paper); color: var(--ink); border: 4px solid var(--edge); border-radius: 8px; padding: 2px 14px; font-weight: 700; }
+.duel .charge { left: 50%; right: auto; top: 112px; transform: translateX(-50%); } .duel .charge.mine { background: var(--edge); } .duel .away { opacity: .6; }
+.breathing { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: var(--paper); color: var(--ink); border: 5px solid var(--edge); border-radius: 10px; padding: 14px 30px; font-size: 24px; text-align: center; white-space: nowrap; } .breathing small { display: block; font-size: 18px; }
+.duelwait { width: 640px; padding: 22px 30px; display: grid; gap: 10px; justify-items: center; text-align: center; font-size: 20px; top: 42%; } .duelwait h2 { font-size: 34px; } .duelwait img { width: 150px; height: 150px; image-rendering: pixelated; }
+.raidend .again { color: #a4461f; font-weight: 700; min-height: 27px; }
 .seats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .seats div, .team div { display: flex; align-items: center; gap: 8px; border: 3px solid #d9c99c; border-radius: 8px; padding: 2px 8px; min-width: 0; text-align: left; line-height: 1.15; }
 .seats .me { background: #ffeec0; } .seats .free { justify-content: center; border-style: dashed; color: #5b4a78; font-size: 18px; }

@@ -38,7 +38,7 @@ async function battle(cfg) {
   abandonBattleUI();
   Sound.fx('encounter');
   Sound.music(cfg.kind === 'boss' ? 'boss' : 'battle');
-  B = { theme: cfg.theme, t: performance.now(), fx: [], shake: 0, foe: null, me: null, intro: performance.now() };
+  B = { theme: cfg.theme, t: performance.now(), spells: [], shake: 0, foe: null, me: null, intro: performance.now() };
   Scene.mode = 'battle';
 
   const hud = el('div', 'hud');
@@ -71,13 +71,13 @@ async function battle(cfg) {
   await tell(cfg.kind === 'wild' ? `${monName(foe)} jumps out of the grass!` : cfg.opener || `${monName(foe)} is ready to duel!`, 1200);
   await tell(`${monName(party[active])} steps up!`, 800);
 
-  const strikeFoe = async (dmg, element) => {
-    await animate(element, 'foe');
+  const strikeFoe = async (dmg, element, kind) => {
+    await animate(element, 'foe', kind);
     foe.hp = Math.max(0, foe.hp - dmg); paint();
   };
-  const foeStrikes = async (text) => {
+  const foeStrikes = async (text, blow = SPECIES[foe.sp].el) => {
     await tell(text, 500);
-    await animate(SPECIES[foe.sp].el, 'me');
+    await animate(blow, 'me', cfg.kind === 'wild' ? 'quick' : 'strong');
     hp[active] = Math.max(0, hp[active] - Math.ceil(maxHp(party[active]) / hitsToFaint));
     paint(); await sleep(450);
   };
@@ -87,12 +87,13 @@ async function battle(cfg) {
     const charging = foe && SPECIES[foe.sp].boss && turn > 0 && turn % 3 === 0;
     let acted = true;
     if (charging) {
+      aura('charge', 'foe', 1300, SPECIES[foe.sp].el);
       await tell(`${monName(foe)} is charging a huge attack!`, 900);
       const text = phrase(cfg.level, 'shield');
       const r = await typeChallenge({ text, limit: timeLimit(text, cfg.level, mult), label: 'SHIELD SPELL! Block the attack!', tone: 'danger' });
       record(cfg.level, r);
-      if (r.success) { Sound.fx('success'); await tell('Blocked! The magic bounces back!', 500); await strikeFoe(1, 'star'); }
-      else { Sound.fx('fail'); await foeStrikes(`Too slow! ${monName(foe)} strikes!`); }
+      if (r.success) { Sound.fx('success'); aura('shield', 'me', 1200); await tell('Blocked! The magic bounces back!', 700); await strikeFoe(1, 'star', 'quick'); }
+      else { Sound.fx('fail'); await foeStrikes(`Too slow! ${monName(foe)} strikes!`, 'boss'); }
     } else {
       const S = SPECIES[me.sp];
       const moves = MOVES[S.el].map(([name, k]) => ({ label: name, sub: KIND[k].tag, value: k, name }));
@@ -118,7 +119,7 @@ async function battle(cfg) {
         const text = fill(pick(HEAL_BY_LEVEL[cfg.level]));
         const r = await typeChallenge({ text, limit: timeLimit(text, cfg.level, mult * 1.15), label: 'Healing spell', tone: 'heal' });
         record(cfg.level, r);
-        if (r.success) { potions--; Sound.fx('heal'); sparkle('me', '#8ff6a0'); hp[active] = Math.min(maxHp(me), hp[active] + maxHp(me) * 0.45); paint(); await tell(`${monName(me)} feels better!`, 900); }
+        if (r.success) { potions--; Sound.fx('heal'); aura('heal', 'me', 1400); hp[active] = Math.min(maxHp(me), hp[active] + maxHp(me) * 0.45); paint(); await tell(`${monName(me)} feels better!`, 900); }
         else { Sound.fx('fail'); await foeStrikes(`The spell fizzled! ${monName(foe)} attacks!`); }
       } else if (choice === 'catch') {
         const text = fill(pick(BIND_BY_LEVEL[cfg.level]));
@@ -145,7 +146,7 @@ async function battle(cfg) {
           dmg *= clamp(1 + (me.lv - cfg.foeLv) * 0.035, 0.85, 1.35);
           Sound.fx('success');
           const done = tell(notes.join(' ') || `${S.name} used ${move.label}!`, 900);
-          await strikeFoe(dmg, S.el); await done;
+          await strikeFoe(dmg, S.el, choice); await done;
         } else { Sound.fx('fail'); await foeStrikes(`Too slow! ${monName(foe)} attacks!`); }
       }
     }
@@ -212,32 +213,10 @@ async function evolveScene(from, to) {
   Sound.fx('victory'); await sleep(1900); box.remove();
 }
 
-/* ---------- effects ---------- */
-const POS = { foe: [246, 74], me: [74, 74] };
-function sparkle(who, color) {
-  const [x, y] = POS[who];
-  for (let i = 0; i < 26; i++) B.fx.push({ x: x + Math.random() * 40 - 20, y: y + Math.random() * 40 - 10, vx: 0, vy: -20 - Math.random() * 30, life: 0.9, t: 0, c: color, s: 2 });
-}
-async function animate(element, target) {
+/* ---------- drawing ---------- */
+function drawBattle(g, now) {
   if (!B) return;
-  const from = target === 'foe' ? POS.me : POS.foe, to = POS[target];
-  const c = { fire: ['#ff5a1f', '#ffab2e', '#ffe14d'], water: ['#3fa0e8', '#8fd8ff', '#fff'], leaf: ['#3f9140', '#8ed05a', '#d9f27a'], star: ['#c58bff', '#ffe980', '#fff'] }[element];
-  Sound.fx(element);
-  const dur = 0.45;
-  for (let i = 0; i < 34; i++) {
-    const jx = Math.random() * 18 - 9, jy = Math.random() * 18 - 9;
-    B.fx.push({ x: from[0] + jx, y: from[1] + jy, vx: (to[0] - from[0]) / dur, vy: (to[1] - from[1]) / dur, life: dur, t: -i * 0.008, c: c[i % 3], s: 2 + (i % 3), wave: element === 'water' || element === 'leaf' });
-  }
-  await sleep(650);
-  Sound.fx('hit');
-  B[target === 'foe' ? 'foe' : 'me'].hurt = performance.now(); B.shake = performance.now();
-  for (let i = 0; i < 24; i++) { const a = Math.random() * 7; B.fx.push({ x: to[0], y: to[1], vx: Math.cos(a) * 70, vy: Math.sin(a) * 70, life: 0.4, t: 0, c: c[i % 3], s: 3 }); }
-  await sleep(350);
-}
-
-function drawBattle(g, now, dt) {
-  if (!B) return;
-  const shake = now - B.shake < 220 ? Math.round(Math.sin(now / 18) * 3) : 0;
+  const shake = now - B.shake < 220 && !calm.matches ? Math.round(Math.sin(now / 18) * 3) : 0;
   g.save(); g.translate(shake, 0);
   g.drawImage(battleBg(B.theme), 0, 0);
   const slide = clamp(1 - (now - B.intro) / 500, 0, 1);
@@ -247,7 +226,7 @@ function drawBattle(g, now, dt) {
     let x = sx + slide * 200 * dir, y = sy + Math.round(Math.sin(now / 420 + (who === 'me' ? 2 : 0)) * 1.6);
     const big = SPECIES[s.sp].boss && who === 'foe';
     const size = big ? 76 : 64; if (big) { x -= 6; y -= 11; }
-    if (s.hurt && now - s.hurt < 420 && Math.floor(now / 60) % 2) continue;
+    if (s.hurt && now - s.hurt < 420 && !calm.matches && Math.floor(now / 60) % 2) continue;
     if (s.caught) {
       const k = clamp((now - s.caught) / 900, 0, 1);
       g.strokeStyle = '#ffe980'; g.lineWidth = 2;
@@ -261,10 +240,6 @@ function drawBattle(g, now, dt) {
     }
     g.drawImage(img, Math.round(x), y, size, size);
   }
-  B.fx = B.fx.filter(p => {
-    p.t += dt; if (p.t < 0) return true; if (p.t > p.life) return false;
-    const x = p.x + p.vx * p.t, y = p.y + p.vy * p.t + (p.wave ? Math.sin(p.t * 30 + p.x) * 6 : 0);
-    g.fillStyle = p.c; g.fillRect(Math.round(x), Math.round(y), p.s, p.s); return true;
-  });
+  drawSpells(g, now);
   g.restore();
 }

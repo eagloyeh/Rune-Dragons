@@ -16,7 +16,7 @@ css = ''.join([face('Andika', 'andika', w) for w in (400, 700)]
               + [face('HyperMono', 'atkinson-hyperlegible-mono', w) for w in (400, 700)])
 css += (root / 'src/style.css').read_text()
 js = '\n'.join((root / 'src' / f'{n}.js').read_text().replace("'use strict';", '').replace('export const', 'const')
-               for n in ['art', 'data', 'audio', 'core', 'names', 'friends', 'battle', 'raid', 'world', 'screens'])
+               for n in ['art', 'data', 'audio', 'core', 'names', 'friends', 'spells', 'battle', 'raid', 'duel', 'world', 'screens'])
 
 body = f"""<title>Rune Dragons</title>
 <meta name="claude:search" content="A 2D retro monster-battle typing game for practising typing. Walk a pixel-art world of magic and dragons, win duels by typing spells before the timer runs out, befriend and evolve creatures, and check progress in a parent report.">

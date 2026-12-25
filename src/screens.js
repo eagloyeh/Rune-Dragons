@@ -257,7 +257,7 @@ function boot() {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     g.imageSmoothingEnabled = false;
     if (Scene.mode === 'world') { updateWorld(dt); drawWorld(g, now); }
-    else if (Scene.mode === 'battle') drawBattle(g, now, dt);
+    else if (Scene.mode === 'battle') drawBattle(g, now);
     else drawTitle(g, now);
     requestAnimationFrame(loop);
   };

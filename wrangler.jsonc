@@ -11,6 +11,7 @@
     { "name": "JOIN_LIMIT", "namespace_id": "7301", "simple": { "limit": 10, "period": 60 } },
     { "name": "SYNC_LIMIT", "namespace_id": "7302", "simple": { "limit": 60, "period": 60 } },
     // A raider polls about 40 times a minute and sends hits at once: room for six behind one home connection.
-    { "name": "RAID_LIMIT", "namespace_id": "7303", "simple": { "limit": 480, "period": 60 } }
+    { "name": "RAID_LIMIT", "namespace_id": "7303", "simple": { "limit": 480, "period": 60 } },
+    { "name": "DUEL_LIMIT", "namespace_id": "7304", "simple": { "limit": 480, "period": 60 } }
   ]
 }

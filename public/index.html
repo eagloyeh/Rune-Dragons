@@ -130,6 +130,13 @@ h1 span { display: block; font-size: 34px; color: var(--paper); text-shadow: 0 3
 .board .me { background: #ffeec0; } .board b { color: #8a5a00; }
 .board .raidbar.on { background: var(--gold); border-radius: 6px; font-weight: 700; font-size: 19px; padding: 3px 10px; }
 .menu.moves.four .menu-list { grid-template-columns: repeat(4, 1fr); } .menu.moves.four .item { font-size: 20px; } .menu.moves.four small { font-size: 15px; }
+.menu.dragons .menu-list { grid-template-columns: repeat(3, 1fr); width: 800px; } .menu.dragons img { float: left; width: 52px; height: 52px; margin-right: 8px; image-rendering: pixelated; }
+.duel .breath { height: 7px; background: #cbbd93; border-radius: 4px; margin-top: 5px; overflow: hidden; } .duel .breath i { display: block; height: 100%; background: #3f8fe0; }
+.duel .clock { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); background: var(--paper); color: var(--ink); border: 4px solid var(--edge); border-radius: 8px; padding: 2px 14px; font-weight: 700; }
+.duel .charge { left: 50%; right: auto; top: 112px; transform: translateX(-50%); } .duel .charge.mine { background: var(--edge); } .duel .away { opacity: .6; }
+.breathing { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: var(--paper); color: var(--ink); border: 5px solid var(--edge); border-radius: 10px; padding: 14px 30px; font-size: 24px; text-align: center; white-space: nowrap; } .breathing small { display: block; font-size: 18px; }
+.duelwait { width: 640px; padding: 22px 30px; display: grid; gap: 10px; justify-items: center; text-align: center; font-size: 20px; top: 42%; } .duelwait h2 { font-size: 34px; } .duelwait img { width: 150px; height: 150px; image-rendering: pixelated; }
+.raidend .again { color: #a4461f; font-weight: 700; min-height: 27px; }
 .seats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .seats div, .team div { display: flex; align-items: center; gap: 8px; border: 3px solid #d9c99c; border-radius: 8px; padding: 2px 8px; min-width: 0; text-align: left; line-height: 1.15; }
 .seats .me { background: #ffeec0; } .seats .free { justify-content: center; border-style: dashed; color: #5b4a78; font-size: 18px; }
@@ -1286,6 +1293,10 @@ const FRIEND_ERRORS = {
   'raid-gone': 'You are not in that raid any more.',
   'not-host': 'Only the player who opened the raid can start it now.',
   'need-two': 'A raid needs at least two players.',
+  'duel-taken': 'That challenge is gone. Someone was quicker, or it was taken back.',
+  'duel-busy': 'One of you is already in another duel.',
+  'duel-gone': 'That duel is over.',
+  'duel-offline': 'The connection was lost. If the duel is still waiting, choose Duel to go back in.',
   'raid-offline': 'The connection was lost. If the raid is still going, choose Boss raid to go back in.',
 };
 const friendError = e => FRIEND_ERRORS[e] || 'Something went wrong. Please try again.';
@@ -1352,14 +1363,15 @@ async function showBoard() {
     <tr><th></th><th></th><th>Speller</th><th>Stars</th><th>Perfect</th><th>Days</th><th>All time</th></tr>
     ${r.players.map((p, i) => `<tr class="${p.me ? 'me' : ''}"><td>${i + 1}</td><td>${Object.hasOwn(SPECIES, p.sprite) ? `<img src="${creatureSprite(p.sprite, true).toDataURL()}" alt="">` : ''}</td>
       <td>${esc(p.nick)}${p.me ? ' (you)' : ''}</td><td><b>★ ${p.week}</b></td><td>${p.perfect}</td><td>${p.days}</td><td>${p.total}</td></tr>`).join('')}</table></div>
-    <p class="raidbar"></p><p>Longer spells and perfect spelling earn more stars. A new race starts every Monday.</p>`);
+    <p class="raidbar"></p><p class="raidbar duelbar"></p><p>Longer spells and perfect spelling earn more stars. A new race starts every Monday.</p>`);
   UI().appendChild(box);
   box.querySelector('.me')?.scrollIntoView({ block: 'nearest' });
-  watchRaid(box, r.raid);
-  const c = await menu([{ label: 'Back', value: '' }, { label: 'Boss raid', value: 'raid' }, { label: 'Refresh', value: 'again' }, { label: 'Secret code', value: 'code' }, { label: 'Leave', value: 'leave' }], { cls: 'bottom row', cancel: '' });
+  watchRaid(box, r.raid, r.duels);
+  const c = await menu([{ label: 'Back', value: '' }, { label: 'Boss raid', value: 'raid' }, { label: 'Duel', value: 'duel' }, { label: 'Refresh', value: 'again' }, { label: 'Secret code', value: 'code' }, { label: 'Leave', value: 'leave' }], { cls: 'bottom row', cancel: '' });
   box.remove();
   if (c === 'again') return showBoard();
   if (c === 'raid') return enterRaid();
+  if (c === 'duel') return enterDuel();
   if (c === 'code') { await showCode(); return showBoard(); }
   if (c === 'leave') {
     const ok = await menu([{ label: 'No, stay', value: false }, { label: 'Yes, leave', sub: 'Your stars on this board are erased', value: true }], { title: 'Leave this group?', cls: 'center', cancel: false });
@@ -1370,6 +1382,209 @@ async function showBoard() {
     F = null; saveFriends(); return friendsBoard();
   }
   return showTitle();
+}
+
+/* Spell effects, drawn as pixels on the battle canvas. Each one is a drawing of time t (0 to 1), so nothing has to be stored between frames. */
+
+const POS = { foe: [246, 74], me: [74, 74] }, GROUND = 106; // the typing panel hides everything below
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const FIRE = ['#fff3b0', '#ffd23f', '#ff8a1f', '#e0401f', '#8a2230'], WATER = ['#ffffff', '#c4f0ff', '#6cc4f5', '#2f86d6', '#1d4f9c'];
+const LEAF = ['#eaffb0', '#b4e05a', '#62b848', '#2f7d3a', '#7a5230'], STAR = ['#ffffff', '#fff0a0', '#ffd23f', '#d6a8ff', '#8f5fe0'], DARK = ['#ffd0e0', '#ff4f8a', '#b0306a', '#5a2a82', '#2a1640'];
+const RUNES = { fire: FIRE, water: WATER, leaf: LEAF, star: STAR };
+
+const px = (g, c, x, y, w = 2, h = w) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); };
+const between = (a, b, k) => a + (b - a) * k;
+const chance = (s, i) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5; return v - Math.floor(v); }; // the same "random" number every frame
+const disc = (g, c, x, y, r) => { for (let j = -r; j <= r; j += 2) { const w = Math.round(Math.sqrt(r * r - j * j)); px(g, c, x - w, y + j, w * 2, 2); } };
+const ring = (g, c, x, y, rx, ry = rx, s = 2, from = 0, to = Math.PI * 2) => { const n = Math.max(6, Math.round((rx + ry) * (to - from) / 5)); for (let i = 0; i < n; i++) { const a = between(from, to, i / n); px(g, c, x + Math.cos(a) * rx, y + Math.sin(a) * ry, s); } };
+const line = (g, c, x0, y0, x1, y1, s = 2) => { const n = Math.max(1, Math.hypot(x1 - x0, y1 - y0) / s | 0); for (let i = 0; i <= n; i++) px(g, c, between(x0, x1, i / n), between(y0, y1, i / n), s); };
+const twinkle = (g, x, y, r, c = STAR) => { if (r < 1) return px(g, c[2], x, y, 1); px(g, c[2], x - r, y, r * 2 + 1, 1); px(g, c[2], x, y - r, 1, r * 2 + 1); const m = r / 2 | 0; px(g, c[1], x - m, y - 1, m * 2 + 1, 3); px(g, c[1], x - 1, y - m, 3, m * 2 + 1); px(g, c[0], x, y, 1); };
+const leafAt = (g, x, y, a, s, i = 0) => { for (let j = -s - 1; j <= s + 1; j++) px(g, '#1d4a26', x + Math.cos(a) * j - 1, y + Math.sin(a) * j - 1, Math.max(3, Math.round((s - Math.abs(j)) * 0.7) + 2)); for (let j = -s; j <= s; j++) px(g, j ? LEAF[1 + i % 3] : LEAF[0], x + Math.cos(a) * j, y + Math.sin(a) * j, Math.max(1, Math.round((s - Math.abs(j)) * 0.7))); };
+// things thrown up from (x, y) that fall down again
+const spray = (g, c, x, y, u, n, seed, wide = 34, high = 46, s = 2) => { for (let i = 0; i < n; i++) { const v = chance(seed, i), yy = y - high * (0.5 + v) * u * 2 + high * 2.6 * u * u; if (u < 1 && yy < GROUND + 4) px(g, c[i % 3], x + (chance(seed, i + 50) - 0.5) * 2 * wide * u * 1.4, yy, s + (i % 2)); } };
+const flames = (g, x, u, wide, high, seed, now) => {
+  for (let i = -wide; i <= wide; i++) {
+    const h = (high * (1 - Math.abs(i) / (wide + 1.5)) + 8 * Math.sin(now / 60 + i * 2 + chance(seed, i) * 6)) * Math.sin(Math.PI * Math.min(1, u * 1.05));
+    for (let y = 0, k = 0; y < h; y += 4, k = y / h) px(g, FIRE[k < 0.3 ? 0 : k < 0.55 ? 1 : k < 0.8 ? 2 : 3], x + i * 5 + Math.sin(now / 90 + y / 6 + i) * 2 * k, GROUND - y, k < 0.6 ? 5 : 3, 4);
+  }
+};
+
+/* Each draws with: k = flight 0..1, u = impact 0..1 (0 while flying), a = [from x, y], b = [to x, y], d = direction, s = seed. */
+const SPELL_FX = {
+  fire: {
+    // sparks that hop along like crickets
+    quick(g, { k, u, a, b, s }) {
+      if (!u) for (let i = 0; i < 5; i++) for (let q = 0; q < 4; q++) {
+        const p = clamp(k * 1.35 - i * 0.08 - q * 0.025, 0, 1); if (p <= 0) continue;
+        px(g, FIRE[q], between(a[0], b[0], p), between(a[1], b[1], p) + 12 - Math.abs(Math.sin(p * Math.PI * (2.5 + i % 2))) * 26, 5 - q);
+      } else for (let i = 0; i < 9; i++) { const v = i * 0.7 + s; px(g, FIRE[1 + (i + (u * 4 | 0)) % 3], b[0] + Math.cos(v) * 22 * u, b[1] + 8 + Math.sin(v) * 12 * u - 14 * u, 5 * (1 - u) + 1 | 0); }
+    },
+    // two flames twisting round each other, then a blaze
+    strong(g, { k, u, a, b, s, now }) {
+      if (!u) for (let q = 30; q >= 0; q--) {
+        const p = k * 1.1 - q * 0.014; if (p <= 0) continue;
+        const v = p * 19 + (q % 2) * Math.PI, r = 5 + 13 * p;
+        px(g, FIRE[Math.min(3, q / 8 | 0)], between(a[0], b[0], Math.min(1, p)) + Math.cos(v) * 5, between(a[1], b[1], p) + Math.sin(v) * r, 6 - (q / 7 | 0));
+      } else flames(g, b[0], u, 4, 48, s, now);
+    },
+    // a comet out of the sky
+    mega(g, { k, u, b, d, s, now }) {
+      if (!u) {
+        const p = k * k, x = between(b[0] - d * 190, b[0], p), y = between(-40, b[1] + 6, p);
+        for (let q = 26; q > 0; q--) { const w = 9 * (1 - q / 28) + 1 | 0; disc(g, FIRE[q < 6 ? 1 : q < 13 ? 2 : q < 20 ? 3 : 4], x - d * q * 5 + (chance(s, q + (now / 50 | 0)) - 0.5) * 6, y - q * 3.2, w); }
+        disc(g, FIRE[2], x, y, 12); disc(g, FIRE[1], x + d, y + 1, 9); disc(g, FIRE[0], x + d * 2, y + 2, 5);
+      } else {
+        flames(g, b[0], u, 7, 66, s, now);
+        ring(g, FIRE[1], b[0], GROUND - 6, 14 + 62 * u, 4 + 9 * u, 3); ring(g, FIRE[3], b[0], GROUND - 6, 6 + 50 * u, 2 + 7 * u, 3);
+        spray(g, FIRE, b[0], GROUND - 8, u, 16, s, 48, 62, 3);
+      }
+    },
+  },
+  water: {
+    // bubbles that wobble over and pop
+    quick(g, { k, u, a, b, s, now }) {
+      for (let i = 0; i < 7; i++) {
+        const p = clamp(k * 1.3 - i * 0.05, 0, 1), r = 5 + i % 3 * 2, ex = b[0] + (chance(s, i) - 0.5) * 30, ey = b[1] + (chance(s, i + 9) - 0.5) * 36;
+        const x = between(a[0], ex, p), y = between(a[1], ey, p) + Math.sin(p * 9 + i) * 11 * (1 - p), pop = u * 1.6 - i * 0.1;
+        if (p <= 0) continue;
+        if (pop <= 0) { g.globalAlpha = 0.45; disc(g, WATER[1], x, y, r); g.globalAlpha = 1; ring(g, WATER[3], x, y, r, r + Math.sin(now / 80 + i), 2); px(g, WATER[0], x - r / 2, y - r / 2, 2); }
+        else if (pop < 0.7) for (let q = 0; q < 6; q++) px(g, WATER[q % 2 ? 1 : 2], x + Math.cos(q * 1.05) * (r + pop * 14), y + Math.sin(q * 1.05) * (r + pop * 14), 2);
+      }
+    },
+    // a wall of water rolling over the ground
+    strong(g, { k, u, a, b, d, s }) {
+      const front = between(a[0] + d * 6, b[0] + d * 24, k), tall = 50 * Math.min(1, k * 2.2) * (1 - u);
+      for (let i = 0; i < 26 && tall > 1; i++) {
+        const h = tall * Math.pow(Math.cos(Math.PI * i / 54), 0.9), x = front - d * i * 3;
+        px(g, WATER[4], x, GROUND - h * 0.35, 3, h * 0.35 | 0); px(g, WATER[3], x, GROUND - h * 0.75, 3, h * 0.42 | 0); px(g, WATER[2], x, GROUND - h, 3, h * 0.28 | 0); px(g, WATER[i % 3 ? 0 : 1], x, GROUND - h - 2, 3, 3 + (i % 3));
+      }
+      if (tall > 12) for (let q = 0; q < 8; q++) px(g, WATER[q % 2], front + d * (1 + Math.sin(q / 2.4) * 9), GROUND - tall - 1 + q * 2.4, 5 - (q / 3 | 0)); // the curling crest
+      if (u) { spray(g, WATER, b[0], GROUND - 20, u, 22, s, 44, 50); ring(g, WATER[1], b[0], GROUND - 1, 20 + 34 * u, 4, 2); }
+    },
+    // a roar of sound rings, then a geyser under the foe
+    mega(g, { k, u, a, b, d, s, now }) {
+      if (!u) for (let i = 0; i < 6; i++) {
+        const p = k * 1.6 - i * 0.12; if (p <= 0 || p > 1.05) continue;
+        const r = 8 + 30 * p, m = d > 0 ? 0 : Math.PI; for (let q = 0; q < 3; q++) ring(g, WATER[1 + q], between(a[0], b[0], p) - d * (r * 0.5 + q * 3), between(a[1], b[1], p), r * 0.6, r, 3, m - 1.1, m + 1.1);
+      } else {
+        const h = 96 * Math.min(1, u * 4) * (u > 0.7 ? (1 - u) / 0.3 : 1);
+        for (let y = 0; y < h; y += 3) { const w = 13 + Math.sin(now / 45 + y / 7) * 3 + (y > h - 16 ? 9 : 0), x = b[0] + Math.sin(now / 70 + y / 14) * 2; px(g, WATER[3], x - w, GROUND - y, w * 2 | 0, 3); px(g, WATER[2], x - w * 0.7, GROUND - y, w * 1.4 | 0, 3); px(g, WATER[(y / 3 + (now / 40 | 0)) % 4 ? 1 : 0], x - w * 0.3, GROUND - y, w * 0.6 | 0, 3); }
+        for (let i = 0; i < 9; i++) disc(g, WATER[i % 3 ? 0 : 1], b[0] + (i - 4) * 6, GROUND - h - Math.sin(now / 70 + i) * 3, 5);
+        spray(g, WATER, b[0], 34, u, 24, s, 60, 26, 3); ring(g, WATER[1], b[0], GROUND - 1, 18 + 40 * u, 5, 3);
+      }
+    },
+  },
+  leaf: {
+    // three spinning leaves on three curves, and three cuts
+    quick(g, { k, u, a, b, now }) {
+      if (!u) for (let i = 0; i < 3; i++) { const p = clamp(k * 1.2 - i * 0.09, 0, 1); if (p > 0) leafAt(g, between(a[0], b[0], p), between(a[1], b[1], p) + Math.sin(p * Math.PI) * [-44, 4, 26][i], now / 45 + i, 9, i); }
+      else for (let i = 0; i < 3; i++) { const p = clamp(u * 3 - i * 0.5, 0, 1), y = b[1] - 16 + i * 14; if (p && u < 0.85) { line(g, LEAF[1], b[0] - 18, y + 9, b[0] - 18 + 36 * p, y + 9 - 18 * p, 3); line(g, LEAF[0], b[0] - 16, y + 9, b[0] - 16 + 32 * p, y + 9 - 16 * p, 1); } }
+    },
+    // a thorny vine creeps over the ground and winds round the foe
+    strong(g, { k, u, a, b, d }) {
+      const len = Math.abs(b[0] - a[0]);
+      for (let i = 0; i < len * k * (1 - Math.max(0, u - 0.6) * 2.5); i += 3) { const x = a[0] + d * i, y = 98 + Math.sin(i / 9) * 5; px(g, LEAF[3], x, y + 2, 4); px(g, LEAF[2], x, y, 4, 2); if (i % 18 === 0) { px(g, LEAF[4], x, y - 3, 3); px(g, LEAF[0], x + 1, y - 6, 1, 3); } if (i % 18 === 9) leafAt(g, x, y - 4, -d * 0.8, 3, 1); }
+      if (u) for (let v = 0; v < 2; v++) for (let i = 0; i < 74 * Math.min(1, u * 2.2); i += 2) {
+        const w = i / 8 + v * Math.PI, x = b[0] + Math.sin(w) * (27 - i / 7), y = GROUND - i, back = Math.cos(w) < 0; if (u > 0.8 && i % 4) continue;
+        px(g, back ? LEAF[3] : LEAF[2], x, y, back ? 3 : 5, 3); if (!back && i % 12 === 0) { px(g, LEAF[4], x - 3, y - 2, 3); px(g, LEAF[0], x - 4, y - 3, 1); } if (!back && i % 20 === 10) disc(g, '#ff9ac0', x + 3, y, 3);
+      }
+    },
+    // a whirlwind full of leaves
+    mega(g, { k, u, a, b, s, now }) {
+      const x = between(a[0], b[0], k * k * (3 - 2 * k)), grow = Math.min(1, k * 3) * (u > 0.7 ? (1 - u) / 0.3 : 1);
+      for (let j = 0; j < 19; j++) {
+        const y = GROUND - j * 5 * grow, r = (5 + j * 1.9) * grow, cx = x + Math.sin(now / 110 + j * 0.45) * 5, w = now / 60 + j * 0.9;
+        g.globalAlpha = 0.3; px(g, LEAF[0], cx - r, y - 2, r * 2 | 0, 5); g.globalAlpha = 1;
+        for (let q = 0; q < 4; q++) { ring(g, ['#1d4a26', LEAF[3], LEAF[1], LEAF[0]][q], cx, y, r, 2 + r / 7, 3, w + q * 1.57, w + q * 1.57 + 1.1); }
+      }
+      for (let i = 0; i < 16; i++) { const v = now / 130 + i * 2.4, h = chance(s, i), r = (10 + h * 34) * grow * (1 + u * 0.9); leafAt(g, x + Math.cos(v) * r, GROUND - 8 - h * 84 * grow, now / 70 + i, 4 + i % 3, i); }
+    },
+  },
+  star: {
+    // a dotted line of twinkles lighting up one by one
+    quick(g, { k, u, a, b }) {
+      if (!u) for (let i = 0; i < 9; i++) { const p = k * 1.25 - i * 0.12; if (p > 0 && p < 0.42) twinkle(g, between(a[0], b[0], (i + 0.5) / 9), between(a[1], b[1], i / 9) + Math.sin(i * 1.5) * 15, Math.sin(p / 0.42 * Math.PI) * 9 | 0); }
+      else { twinkle(g, b[0], b[1], Math.sin(Math.PI * u) * 22 | 0); for (let i = 0; i < 6; i++) twinkle(g, b[0] + Math.cos(i * 1.05) * 26 * u, b[1] + Math.sin(i * 1.05) * 24 * u, (1 - u) * 6 | 0); }
+    },
+    // shooting stars rain down one after another
+    strong(g, { t, b, d, s }) {
+      for (let i = 0; i < 12; i++) {
+        const p = (t - i * 0.055) / 0.36; if (p <= 0) continue;
+        const ex = b[0] + (chance(s, i) - 0.5) * 62, ey = b[1] + 24 - chance(s, i + 20) * 44;
+        if (p < 1) { const x = ex - d * 90 * (1 - p), y = between(-14, ey, p); for (let q = 9; q > 0; q--) px(g, STAR[q < 4 ? 2 : q < 7 ? 3 : 4], x - d * q * 4, y - q * 4 * (ey + 14) / 90, q < 5 ? 3 : 2); disc(g, STAR[1], x, y, 4); twinkle(g, x, y, 7); }
+        else if (p < 1.5) twinkle(g, ex, ey, 11 * (1.5 - p) * 2 | 0);
+      }
+    },
+    // a crescent moon rises and pours light on the foe
+    mega(g, { k, u, b, s, now }) {
+      const x = b[0], y = between(70, 26, Math.min(1, k * 1.4)), r = 17, end = u > 0.8 ? (1 - u) / 0.2 : 1;
+      if (u) for (let j = y + 14; j < GROUND; j += 3) { const w = (14 + (j - y) * 0.34) * Math.min(1, u * 5) * end; g.globalAlpha = 0.5; px(g, STAR[1], x - w, j, w * 2 | 0, 3); g.globalAlpha = 0.65; px(g, STAR[0], x - w * 0.45, j, w * 0.9 | 0, 2); g.globalAlpha = 1; }
+      ring(g, STAR[3], x, y, (r + 6 + Math.sin(now / 120) * 2) * end, undefined, 2);
+      for (let j = -r; j <= r; j += 2) { const w = Math.sqrt(r * r - j * j), cut = Math.sqrt(Math.max(0, 196 - j * j)), right = Math.abs(j) < 14 ? Math.min(w, 9 - cut) : w; px(g, STAR[1], x - w, y + j, Math.max(1, (right + w) * end) | 0, 2); px(g, STAR[0], x - w, y + j, 3, 2); }
+      for (let i = 0; i < 10; i++) { const v = now / 260 + i * 0.63, w = u ? 34 : 60 * (1 - k) + 26, h = chance(s, i); twinkle(g, x + Math.cos(v) * w, (u ? 40 + ((h * 66 + now / 14) % 66) : y + Math.sin(v) * w * 0.6), (2 + i % 4) * end | 0, i % 2 ? STAR : [STAR[0], STAR[3], STAR[4]]); }
+      if (u) ring(g, STAR[2], x, GROUND - 2, (20 + 26 * u) * end, 5, 3);
+    },
+  },
+};
+/* Effects that are not attacks. They play at one spot, b. */
+const OTHER_FX = {
+  // a dome of hexagons that ripples where it is struck
+  shield(g, { t, b, d }) {
+    const open = Math.min(1, t * 5), r = 37 * open, c = ['#ffffff', '#9fe8ff', '#4fb4ff'], fade = t > 0.75 ? (1 - t) * 4 : 1;
+    g.globalAlpha = 0.22 * fade; disc(g, c[1], b[0], b[1], r | 0); g.globalAlpha = fade;
+    for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const x = i * 13 + (j & 1) * 6, y = j * 11; if (Math.hypot(x, y) > r - 7) continue; const wave = Math.abs(Math.hypot(x + d * 34, y) / 74 - t * 1.6) < 0.13; ring(g, c[wave ? 0 : 2], b[0] + x, b[1] + y, wave ? 6 : 5, undefined, wave ? 2 : 1); }
+    ring(g, c[1], b[0], b[1], r, r, 3); ring(g, c[0], b[0], b[1], r - 3, r - 3, 1); g.globalAlpha = 1;
+  },
+  // hearts and plus signs drifting up inside a turning ring
+  heal(g, { t, b, s }) {
+    const c = ['#ffffff', '#b8ffc4', '#5fe07a', '#2f9e5b'];
+    for (let i = 0; i < 3; i++) { const p = t * 1.5 - i * 0.18; if (p > 0 && p < 1) ring(g, c[1 + i % 2], b[0], GROUND - 6 - p * 70, 30 - p * 8, 7, 2); }
+    for (let i = 0; i < 10; i++) { const p = t * 1.7 - chance(s, i) * 0.7, x = b[0] + (chance(s, i + 7) - 0.5) * 58, y = b[1] + 28 - p * 56; if (p <= 0 || p >= 1) continue; if (i % 3) { px(g, c[i % 2 ? 2 : 0], x - 3, y, 8, 2); px(g, c[i % 2 ? 2 : 0], x, y - 3, 2, 8); } else { px(g, '#ff8fb8', x - 4, y, 9, 3); px(g, '#ff8fb8', x - 4, y - 2, 4, 2); px(g, '#ff8fb8', x + 1, y - 2, 4, 2); px(g, '#ff8fb8', x - 2, y + 3, 5, 2); px(g, '#ff8fb8', x, y + 5, 1, 2); } }
+  },
+  // power streaming in and growing into an orb overhead
+  charge(g, { t, b, c, s, now }) {
+    const y = b[1] - 40, r = 3 + 11 * Math.min(1, t * 1.3), fade = t > 0.88 ? (1 - t) / 0.12 : 1;
+    for (let i = 0; i < 26; i++) { const p = (t * 3 + chance(s, i)) % 1, v = chance(s, i + 30) * 6.3 + p * 2, w = 58 * (1 - p); px(g, c[1 + i % 3], b[0] + Math.cos(v) * w, y + 14 + Math.sin(v) * w * 0.8 - 14 * p, p > 0.6 ? 2 : 3); }
+    disc(g, c[3], b[0], y, r * fade + Math.sin(now / 70) | 0); disc(g, c[2], b[0], y, r * 0.7 * fade | 0); disc(g, c[0], b[0], y, r * 0.35 * fade | 0);
+    ring(g, c[1], b[0], GROUND - 2, 34 + Math.sin(now / 90) * 4, 6, 2);
+  },
+  // a boss's own blow: three great claw marks, cracks in the ground and flying stones
+  boss(g, { k, u, a, b, d, s }) {
+    if (!u) { for (let i = 0; i < 18; i++) { const v = i * 0.35 + k * 5, w = 46 * (1 - k); px(g, DARK[1 + i % 3], a[0] + Math.cos(v) * w, a[1] + Math.sin(v) * w, 4); } disc(g, DARK[3], a[0] + d * 26 * k, a[1], 14 * k | 0); disc(g, DARK[1], a[0] + d * 26 * k, a[1], 7 * k | 0); return; }
+    for (let i = 0; i < 3; i++) { const p = clamp(u * 5 - i * 0.5, 0, 1), x = b[0] - d * (36 - i * 20), w = u > 0.55 ? (1 - u) / 0.45 : 1; for (let q = 0; q < 30 * p; q++) { const thick = Math.sin(Math.PI * q / 30) * 8 * w | 0; if (!thick) continue; px(g, DARK[2], x + d * q * 1.5 - thick / 2, b[1] - 38 + q * 2.4, thick + 2, 3); px(g, q % 5 ? DARK[1] : DARK[0], x + d * q * 1.5 - thick / 4, b[1] - 38 + q * 2.4, Math.max(1, thick / 2 | 0), 3); } }
+    for (let i = 0; i < 5; i++) { const w = 52 * Math.min(1, u * 3), v = (i - 2) / 2; line(g, DARK[4], b[0], GROUND - 4, b[0] + v * w * 0.5, GROUND - 7 + (i % 2) * 5, 2); line(g, DARK[4], b[0] + v * w * 0.5, GROUND - 7 + (i % 2) * 5, b[0] + v * w, GROUND - 3 + (i % 2) * 3, 2); }
+    spray(g, ['#8a7a90', '#5d5068', '#b0a0b8'], b[0], GROUND - 4, u, 16, s, 52, 48, 3);
+  },
+};
+const SPELL_TIME = { quick: [850, 0.56], strong: [1200, 0.56], mega: [1700, 0.55], boss: [1300, 0.4] }; // how long, and when it strikes
+
+function castFx(draw, ms, hit, from, to, x = {}) {
+  if (!B) return;
+  B.spells.push({ draw, at: performance.now(), ms, hit, a: from, b: to, d: to[0] >= from[0] ? 1 : -1, s: Math.random() * 9, ...x });
+  if (B.spells.length > 8) B.spells.shift(); // a whole raid team casting at once
+}
+/** Shield, heal or a gathering spell, at 'me' or 'foe'. */
+function aura(name, who, ms = 1000, element = 'star') { castFx(OTHER_FX[name], ms, 0, POS[who === 'me' ? 'foe' : 'me'], POS[who], { c: RUNES[element] }); }
+/** An attack on target. element 'boss' is a boss's own blow. held: a shield takes most of it. from: where in the team it starts. */
+async function animate(element, target, kind = 'quick', { held = false, from = POS[target === 'foe' ? 'me' : 'foe'] } = {}) {
+  if (!B) return;
+  const b = B, boss = element === 'boss', [ms, hit] = SPELL_TIME[boss ? 'boss' : kind];
+  Sound.fx(boss ? 'star' : element);
+  castFx(boss ? OTHER_FX.boss : SPELL_FX[element][kind], ms, hit, from, POS[target]);
+  if (held) aura('shield', target, ms);
+  await sleep(ms * hit);
+  Sound.fx('hit');
+  if (b[target] && !held) b[target].hurt = performance.now();
+  if (!held && kind !== 'quick' || boss) b.shake = performance.now();
+  await sleep(ms * (1 - hit));
+}
+function drawSpells(g, now) {
+  B.spells = B.spells.filter(f => now - f.at < f.ms);
+  for (const f of B.spells) {
+    // with reduced motion each spell is one still picture of itself
+    const t = calm.matches ? between(f.hit, 1, 0.35) : clamp((now - f.at) / f.ms, 0, 1);
+    f.draw(g, { ...f, t, now: calm.matches ? 0 : now, k: f.hit ? Math.min(1, t / f.hit) : 1, u: Math.max(0, (t - f.hit) / (1 - f.hit)) });
+  }
 }
 
 /* Turn-based typing battles. */
@@ -1412,7 +1627,7 @@ async function battle(cfg) {
   abandonBattleUI();
   Sound.fx('encounter');
   Sound.music(cfg.kind === 'boss' ? 'boss' : 'battle');
-  B = { theme: cfg.theme, t: performance.now(), fx: [], shake: 0, foe: null, me: null, intro: performance.now() };
+  B = { theme: cfg.theme, t: performance.now(), spells: [], shake: 0, foe: null, me: null, intro: performance.now() };
   Scene.mode = 'battle';
 
   const hud = el('div', 'hud');
@@ -1445,13 +1660,13 @@ async function battle(cfg) {
   await tell(cfg.kind === 'wild' ? `${monName(foe)} jumps out of the grass!` : cfg.opener || `${monName(foe)} is ready to duel!`, 1200);
   await tell(`${monName(party[active])} steps up!`, 800);
 
-  const strikeFoe = async (dmg, element) => {
-    await animate(element, 'foe');
+  const strikeFoe = async (dmg, element, kind) => {
+    await animate(element, 'foe', kind);
     foe.hp = Math.max(0, foe.hp - dmg); paint();
   };
-  const foeStrikes = async (text) => {
+  const foeStrikes = async (text, blow = SPECIES[foe.sp].el) => {
     await tell(text, 500);
-    await animate(SPECIES[foe.sp].el, 'me');
+    await animate(blow, 'me', cfg.kind === 'wild' ? 'quick' : 'strong');
     hp[active] = Math.max(0, hp[active] - Math.ceil(maxHp(party[active]) / hitsToFaint));
     paint(); await sleep(450);
   };
@@ -1461,12 +1676,13 @@ async function battle(cfg) {
     const charging = foe && SPECIES[foe.sp].boss && turn > 0 && turn % 3 === 0;
     let acted = true;
     if (charging) {
+      aura('charge', 'foe', 1300, SPECIES[foe.sp].el);
       await tell(`${monName(foe)} is charging a huge attack!`, 900);
       const text = phrase(cfg.level, 'shield');
       const r = await typeChallenge({ text, limit: timeLimit(text, cfg.level, mult), label: 'SHIELD SPELL! Block the attack!', tone: 'danger' });
       record(cfg.level, r);
-      if (r.success) { Sound.fx('success'); await tell('Blocked! The magic bounces back!', 500); await strikeFoe(1, 'star'); }
-      else { Sound.fx('fail'); await foeStrikes(`Too slow! ${monName(foe)} strikes!`); }
+      if (r.success) { Sound.fx('success'); aura('shield', 'me', 1200); await tell('Blocked! The magic bounces back!', 700); await strikeFoe(1, 'star', 'quick'); }
+      else { Sound.fx('fail'); await foeStrikes(`Too slow! ${monName(foe)} strikes!`, 'boss'); }
     } else {
       const S = SPECIES[me.sp];
       const moves = MOVES[S.el].map(([name, k]) => ({ label: name, sub: KIND[k].tag, value: k, name }));
@@ -1492,7 +1708,7 @@ async function battle(cfg) {
         const text = fill(pick(HEAL_BY_LEVEL[cfg.level]));
         const r = await typeChallenge({ text, limit: timeLimit(text, cfg.level, mult * 1.15), label: 'Healing spell', tone: 'heal' });
         record(cfg.level, r);
-        if (r.success) { potions--; Sound.fx('heal'); sparkle('me', '#8ff6a0'); hp[active] = Math.min(maxHp(me), hp[active] + maxHp(me) * 0.45); paint(); await tell(`${monName(me)} feels better!`, 900); }
+        if (r.success) { potions--; Sound.fx('heal'); aura('heal', 'me', 1400); hp[active] = Math.min(maxHp(me), hp[active] + maxHp(me) * 0.45); paint(); await tell(`${monName(me)} feels better!`, 900); }
         else { Sound.fx('fail'); await foeStrikes(`The spell fizzled! ${monName(foe)} attacks!`); }
       } else if (choice === 'catch') {
         const text = fill(pick(BIND_BY_LEVEL[cfg.level]));
@@ -1519,7 +1735,7 @@ async function battle(cfg) {
           dmg *= clamp(1 + (me.lv - cfg.foeLv) * 0.035, 0.85, 1.35);
           Sound.fx('success');
           const done = tell(notes.join(' ') || `${S.name} used ${move.label}!`, 900);
-          await strikeFoe(dmg, S.el); await done;
+          await strikeFoe(dmg, S.el, choice); await done;
         } else { Sound.fx('fail'); await foeStrikes(`Too slow! ${monName(foe)} attacks!`); }
       }
     }
@@ -1586,32 +1802,10 @@ async function evolveScene(from, to) {
   Sound.fx('victory'); await sleep(1900); box.remove();
 }
 
-/* ---------- effects ---------- */
-const POS = { foe: [246, 74], me: [74, 74] };
-function sparkle(who, color) {
-  const [x, y] = POS[who];
-  for (let i = 0; i < 26; i++) B.fx.push({ x: x + Math.random() * 40 - 20, y: y + Math.random() * 40 - 10, vx: 0, vy: -20 - Math.random() * 30, life: 0.9, t: 0, c: color, s: 2 });
-}
-async function animate(element, target) {
+/* ---------- drawing ---------- */
+function drawBattle(g, now) {
   if (!B) return;
-  const from = target === 'foe' ? POS.me : POS.foe, to = POS[target];
-  const c = { fire: ['#ff5a1f', '#ffab2e', '#ffe14d'], water: ['#3fa0e8', '#8fd8ff', '#fff'], leaf: ['#3f9140', '#8ed05a', '#d9f27a'], star: ['#c58bff', '#ffe980', '#fff'] }[element];
-  Sound.fx(element);
-  const dur = 0.45;
-  for (let i = 0; i < 34; i++) {
-    const jx = Math.random() * 18 - 9, jy = Math.random() * 18 - 9;
-    B.fx.push({ x: from[0] + jx, y: from[1] + jy, vx: (to[0] - from[0]) / dur, vy: (to[1] - from[1]) / dur, life: dur, t: -i * 0.008, c: c[i % 3], s: 2 + (i % 3), wave: element === 'water' || element === 'leaf' });
-  }
-  await sleep(650);
-  Sound.fx('hit');
-  B[target === 'foe' ? 'foe' : 'me'].hurt = performance.now(); B.shake = performance.now();
-  for (let i = 0; i < 24; i++) { const a = Math.random() * 7; B.fx.push({ x: to[0], y: to[1], vx: Math.cos(a) * 70, vy: Math.sin(a) * 70, life: 0.4, t: 0, c: c[i % 3], s: 3 }); }
-  await sleep(350);
-}
-
-function drawBattle(g, now, dt) {
-  if (!B) return;
-  const shake = now - B.shake < 220 ? Math.round(Math.sin(now / 18) * 3) : 0;
+  const shake = now - B.shake < 220 && !calm.matches ? Math.round(Math.sin(now / 18) * 3) : 0;
   g.save(); g.translate(shake, 0);
   g.drawImage(battleBg(B.theme), 0, 0);
   const slide = clamp(1 - (now - B.intro) / 500, 0, 1);
@@ -1621,7 +1815,7 @@ function drawBattle(g, now, dt) {
     let x = sx + slide * 200 * dir, y = sy + Math.round(Math.sin(now / 420 + (who === 'me' ? 2 : 0)) * 1.6);
     const big = SPECIES[s.sp].boss && who === 'foe';
     const size = big ? 76 : 64; if (big) { x -= 6; y -= 11; }
-    if (s.hurt && now - s.hurt < 420 && Math.floor(now / 60) % 2) continue;
+    if (s.hurt && now - s.hurt < 420 && !calm.matches && Math.floor(now / 60) % 2) continue;
     if (s.caught) {
       const k = clamp((now - s.caught) / 900, 0, 1);
       g.strokeStyle = '#ffe980'; g.lineWidth = 2;
@@ -1635,11 +1829,7 @@ function drawBattle(g, now, dt) {
     }
     g.drawImage(img, Math.round(x), y, size, size);
   }
-  B.fx = B.fx.filter(p => {
-    p.t += dt; if (p.t < 0) return true; if (p.t > p.life) return false;
-    const x = p.x + p.vx * p.t, y = p.y + p.vy * p.t + (p.wave ? Math.sin(p.t * 30 + p.x) * 6 : 0);
-    g.fillStyle = p.c; g.fillRect(Math.round(x), Math.round(y), p.s, p.s); return true;
-  });
+  drawSpells(g, now);
   g.restore();
 }
 
@@ -1648,15 +1838,16 @@ function drawBattle(g, now, dt) {
 const RAID_KEY = 'runedragons.raid.v1'; // the last raid that paid a reward
 const RAID_POLL = 1500, RAID_PATIENCE = 20000, RAID_XP = 60;
 const RAID_BOSSES = Object.keys(SPECIES).filter(k => SPECIES[k].boss);
-let R = null; // the raid on screen: { id, view, epoch, outbox, typing, shield, resting, ending }
+let R = null; // the raid or duel on screen: { path, show, id, view, epoch, outbox, typing, shield, resting, ending }
 
-const raidCall = (act, extra) => F ? api('raid', { code: F.code, id: F.id, token: F.token, act, ...extra }, 5000) : Promise.resolve({ error: 'not-member' });
+const groupCall = (path, act, extra) => F ? api(path, { code: F.code, id: F.id, token: F.token, act, ...extra }, 5000) : Promise.resolve({ error: 'not-member' });
+const raidCall = (act, extra) => groupCall('raid', act, extra);
 const raidSprite = p => Object.hasOwn(SPECIES, p.sprite) ? p.sprite : 'pagewing';
 const raidImg = sp => `<img src="${creatureSprite(sp, true).toDataURL()}" alt="">`;
 const raidTimer = ms => new Promise(res => setTimeout(res, ms)); // unlike sleep(), this always wakes
 
 /* ---------- on the leaderboard ---------- */
-async function watchRaid(box, raid) {
+async function watchRaid(box, raid, duels) {
   const e = epoch;
   for (;;) {
     const line = box.querySelector('.raidbar');
@@ -1664,10 +1855,11 @@ async function watchRaid(box, raid) {
     line.textContent = !raid ? 'Boss raid: 2 to 6 friends, playing at the same time, fight one mighty boss.'
       : raid.phase === 'lobby' ? `${raid.host} has a raid open against ${SPECIES[raid.boss].name}! ${raid.count} of ${raid.max} players are in.`
       : raid.mine ? `Your team is fighting ${SPECIES[raid.boss].name} right now. Go back in!` : `A raid against ${SPECIES[raid.boss].name} is going on.`;
+    duelLine(box.querySelector('.duelbar'), duels);
     let r;
     do { await raidTimer(6000); if (e !== epoch || !box.isConnected) return; r = document.hidden ? { error: 1 } : await raidCall('peek'); } while (r.error);
     if (e !== epoch || !box.isConnected) return;
-    raid = r.raid;
+    raid = r.raid; duels = r.duels;
   }
 }
 
@@ -1684,45 +1876,47 @@ async function enterRaid() {
   }
   if (e !== epoch) return;
   if (r.error) { await friendNote(friendError(r.error === 'offline' ? 'raid-offline' : r.error)); return friendsBoard(); }
-  const me = R = { id: r.raid.id, view: r.raid, epoch, outbox: [], typing: null, shield: null, resting: false, ending: false, charge: 0, fed: null, bad: 0, wake: () => {} };
+  const me = R = { path: 'raid', show: showRaid, id: r.raid.id, view: r.raid, epoch, outbox: [], typing: null, shield: null, resting: false, ending: false, charge: 0, fed: null, bad: 0, wake: () => {} };
   showRaid(me, r.raid);
   pollRaid(me);
 }
 
 /* ---------- talking to the server ---------- */
 const raidHere = me => R === me && me.epoch === epoch;
-// A paused or hidden fight stays quiet; the server then counts the player as away until they are back.
+// A paused or hidden fight stays quiet; the server then counts the player as away until they are back. A duel is told at once and waits.
 const raidQuiet = me => me.view.phase === 'fight' && (document.hidden || me.resting || me.typing?.paused || me.shield?.paused);
 
 async function pollRaid(me) {
   while (raidHere(me) && !me.ending) {
-    if (raidQuiet(me)) me.bad = 0;
+    if (raidQuiet(me)) { me.bad = 0; if (me.path === 'duel' && !me.told) { me.told = true; duelCall('leave', { duel: me.id }); } }
     else {
-      const hits = me.outbox.slice(0, 5), r = await raidCall('poll', { raid: me.id, hits });
-      if (!raidHere(me)) break;
+      me.told = false;
+      const hits = me.outbox.slice(0, 5), r = await groupCall(me.path, 'poll', { [me.path]: me.id, hits });
+      if (!raidHere(me) || me.ending) break;
       if (r.error === 'offline' || r.error === 'slow-down') {
         me.bad ||= performance.now();
         document.querySelector('.raidnet')?.classList.add('on');
-        if (performance.now() - me.bad > RAID_PATIENCE) return raidLost(me, 'raid-offline');
+        if (performance.now() - me.bad > RAID_PATIENCE) return raidLost(me, me.path + '-offline');
       } else if (r.error) return raidLost(me, r.error);
       else {
         me.bad = 0; document.querySelector('.raidnet')?.classList.remove('on');
         me.outbox = me.outbox.filter(h => !hits.includes(h));
-        showRaid(me, r.raid);
+        me.show(me, r[me.path]);
         if (me.outbox.length) continue;
       }
     }
     await new Promise(res => { me.wake = res; setTimeout(res, RAID_POLL); });
   }
-  if (!me.ending) { if (R === me) R = null; raidCall('leave', { raid: me.id }); } // quit to the title
+  if (!me.ending) { if (R === me) R = null; groupCall(me.path, 'leave', { [me.path]: me.id }); } // quit to the title
 }
 function sendHit(me, hit) {
   me.outbox.push({ id: crypto.randomUUID(), ...hit }); if (me.outbox.length > 5) me.outbox.shift();
   if (!me.bad) me.wake();
 }
 async function raidLost(me, error) {
-  me.ending = true; R = null; abandon(); B = null; Scene.mode = 'title'; Sound.music('title');
-  await friendNote(friendError(error)); return error === 'raid-offline' ? showTitle() : friendsBoard();
+  me.ending = true; if (me.lost) return me.lost();
+  R = null; abandon(); B = null; Scene.mode = 'title'; Sound.music('title');
+  await friendNote(friendError(error)); return error.endsWith('-offline') ? showTitle() : friendsBoard();
 }
 
 function showRaid(me, v) {
@@ -1734,7 +1928,7 @@ function showRaid(me, v) {
   for (const f of v.feed) if (f.n > me.fed) { me.fed = f.n; raidEvent(me, f); }
   if (me.shield && v.charge?.n !== me.charge) me.shield.stop?.(v.feed.at(-1)?.k === 'strike' ? 'Too late!' : 'Your team blocked it!');
   // paused since this answer was asked for: the next one brings the charge again
-  if (v.charge && v.charge.n !== me.charge && v.charge.left > 2500 && !me.shield && !raidQuiet(me)) raidShield(me, v.charge);
+  if (v.charge && v.charge.n !== me.charge && v.charge.left > 2500 && !me.shield && !raidQuiet(me)) { aura('charge', 'foe', 2200, SPECIES[v.boss].el); raidShield(me, v.charge); }
 }
 
 /* ---------- lobby ---------- */
@@ -1762,14 +1956,14 @@ async function raidLobby(me) {
 function raidFight(me) {
   abandon(); me.epoch = epoch; Sound.fx('encounter'); Sound.music('boss');
   const v = me.view, e = epoch, S = SPECIES[v.boss], theme = CHAPTERS.find(c => c.boss === v.boss).theme;
-  B = { theme, t: performance.now(), fx: [], shake: 0, foe: { sp: v.boss, t: performance.now() }, me: null, intro: performance.now() };
+  B = { theme, t: performance.now(), spells: [], shake: 0, foe: { sp: v.boss, t: performance.now() }, me: null, intro: performance.now() };
   Scene.mode = 'battle';
   me.hud = el('div', 'hud raid', `<div class="card me"><div class="nm"><b class="hearts"></b><span class="clock"></span></div></div>
     <div class="card foe"><div class="nm"><b>${S.name}</b><span class="num2"></span></div><div class="meta"><em style="background:${EL_COLOR[S.el]}">${EL_NAME[S.el]}</em><div class="hp"><i></i></div></div></div>
     <div class="team"></div><div class="charge"></div><div class="news" aria-live="polite"></div><div class="raidnet">Connection trouble. Trying again...</div>`);
   UI().appendChild(me.hud);
   const clock = setInterval(() => { if (e !== epoch) return clearInterval(clock); paintClock(me); }, 250);
-  raidSpells(me);
+  raidSpells(me, G?.started && leadSprite() || raidSprite(v.players.find(p => p.me)), { title: 'Choose a spell for your team', quit: 'Your team fights on without you', note: 'The raid goes on. Hurry back!' });
 }
 function paintClock(me) {
   const gone = performance.now() - me.at, s = Math.ceil(Math.max(0, me.view.left - gone) / 1000), c = me.view.charge, bar = me.hud.querySelector('.charge');
@@ -1798,23 +1992,25 @@ function raidEvent(me, f) {
   const news = me.hud.querySelector('.news');
   news.textContent = { block: 'Your team shield held! The magic bounces back!', strike: `The boss strikes! The team loses ${f.v} heart${f.v === 1 ? '' : 's'}.`, shield: `${who} raised a shield!`, away: `${who} went away.`, back: `${who} came back!` }[f.k]
     || (!f.v ? `${p?.me ? 'Your' : who + "'s"} spell bounced off the armour. Shield together!` : `${who} hit with a ${f.k} spell! −${Math.round(f.v * 10) / 10}`);
-  if (f.k === 'strike') { Sound.fx('hit'); B.shake = performance.now(); me.hud.querySelector('.hearts').animate?.([{ transform: 'scale(1.5)' }, { transform: 'none' }], 500); }
-  else if (f.k === 'block') { Sound.fx('success'); animate('star', 'foe'); }
+  if (f.k === 'strike') { animate('boss', 'me'); me.hud.querySelector('.hearts').animate?.([{ transform: 'scale(1.5)' }, { transform: 'none' }], 500); }
+  else if (f.k === 'block') { Sound.fx('success'); aura('shield', 'me', 1200); animate('star', 'foe'); }
   else if (KIND[f.k] && p) {
-    animate(SPECIES[raidSprite(p)].el, 'foe');
+    animate(SPECIES[raidSprite(p)].el, 'foe', f.k, { from: [40 + i % 2 * 70, 46 + (i >> 1) * 22] });
     me.hud.querySelector('.team').children[i]?.animate?.([{ transform: 'translateX(14px)' }, { transform: 'none' }], 400);
   }
 }
 
 const raidClear = async me => { while (me.shield) await me.shield.done; };
-async function raidSpells(me) {
-  const S = SPECIES[G?.started && leadSprite() || raidSprite(me.view.players.find(p => p.me))];
+// Choosing and typing spells, for raids and duels. gate: something to wait for before the next choice.
+async function raidSpells(me, sp, { title, quit, note, gate }) {
+  const S = SPECIES[sp];
   for (;;) {
     await raidClear(me);
-    const kind = await menu([...MOVES[S.el].map(([label, k]) => ({ label, sub: KIND[k].tag, value: k })), { label: 'Pause', sub: 'or Esc', value: 'pause' }], { title: 'Choose a spell for your team', cls: 'moves four', cancel: 'pause' });
+    const early = await gate?.(me); await raidClear(me);
+    const kind = early || await menu([...MOVES[S.el].map(([label, k]) => ({ label, sub: KIND[k].tag, value: k })), { label: 'Pause', sub: 'or Esc', value: 'pause' }], { title, cls: 'moves four', cancel: 'pause' });
     if (kind === 'pause') {
       me.resting = true;
-      const c = await menu([{ label: 'Keep battling', value: 'go' }, { label: 'Quit to title', sub: 'Your team fights on without you', value: 'quit' }], { title: 'Paused<br><small>The raid goes on. Hurry back!</small>', cls: 'center', cancel: 'go' });
+      const c = await menu([{ label: 'Keep battling', value: 'go' }, { label: 'Quit to title', sub: quit, value: 'quit' }], { title: `Paused<br><small>${note}</small>`, cls: 'center', cancel: 'go' });
       if (c === 'quit') { saveGame(); return showTitle(); }
       me.resting = false; me.wake(); continue;
     }
@@ -1827,11 +2023,11 @@ async function raidSpells(me) {
   }
 }
 // A charge can come at any moment, so whatever is being typed is set aside and comes back afterwards.
-async function raidShield(me, c) {
+async function raidShield(me, c, label = 'SHIELD SPELL! Protect your team!') {
   const level = ownLevel(), text = phrase(level, 'shield'), ctl = me.shield = {};
   me.charge = c.n; me.typing?.hold(true); Sound.fx('encounter');
   let free; ctl.done = new Promise(res => { free = res; });
-  const r = await typeChallenge({ text, limit: c.left, label: 'SHIELD SPELL! Protect your team!', tone: 'danger', wait: 500, ctl });
+  const r = await typeChallenge({ text, limit: c.left, label, tone: 'danger', wait: 500, ctl });
   if (r) {
     record(level, r);
     if (r.success) { Sound.fx('success'); sendHit(me, { kind: 'shield', charge: c.n }); } else Sound.fx('fail');
@@ -1867,6 +2063,185 @@ async function raidEnd(me) {
   for (const [m, events] of ups) await levelUps(m, events);
   await menu([{ label: 'Back to friends', value: 1 }], { cls: 'bottom', cancel: 1 });
   return friendsBoard();
+}
+
+/* Friendly duels: two friends, one dragon each, live. Polling, shields and spell menus are shared with raid.js. */
+
+const DUEL_KEY = 'runedragons.duel.v1'; // the duels that paid XP today
+const DUEL_XP = { me: 20, other: 12 }, DUEL_PAID = 3;
+const STARTERS = ['cinderpip', 'bubblefin', 'mossnip'];
+const duelCall = (act, extra) => groupCall('duel', act, extra);
+const myDragon = sp => G?.started && G.party.find(m => m.sp === sp || EVOLVE[sp]?.[0] === m.sp);
+
+function duelLine(line, duels) {
+  const one = duels?.open[0], more = duels?.open.length - 1;
+  line.classList.toggle('on', !!(one || duels?.mine));
+  line.textContent = duels?.mine === 'fight' ? 'Your duel is waiting for you. Go back in!'
+    : one ? `${one.nick} is looking for a duel with ${SPECIES[one.sp].name}!${more > 0 ? ` And ${more} more.` : ''}`
+    : `Duel: one friend against another, dragon against dragon.${duels?.going ? ` Going on now: ${duels.going}.` : ''}`;
+}
+
+async function enterDuel() {
+  const e = epoch, now = await raidCall('peek');
+  if (e !== epoch) return;
+  const bad = async r => { await friendNote(friendError(r.error === 'offline' ? 'duel-offline' : r.error)); return friendsBoard(); };
+  if (now.error) return bad(now);
+  const mine = now.duels.mine;
+  let foe = '';
+  if (!mine && now.duels.open.length) {
+    foe = await menu([...now.duels.open.slice(0, 7).map(d => ({ label: `Duel ${esc(d.nick)}`, sub: `${SPECIES[d.sp].name} · ${EL_NAME[SPECIES[d.sp].el]}`, value: d.id })), { label: 'Make my own challenge', value: '' }, { label: 'Back', value: 'back' }],
+      { title: 'Who do you want to duel?', cls: 'center grid', cancel: 'back' });
+    if (foe === 'back') return friendsBoard();
+  }
+  let sp = STARTERS[0];
+  if (!mine) {
+    const own = G?.started && G.party.length ? [...new Set(G.party.map(m => m.sp))] : STARTERS;
+    sp = await menu([...own.map(k => ({ label: raidImg(k) + SPECIES[k].name, sub: EL_NAME[SPECIES[k].el], value: k })), { label: 'Back', value: '' }],
+      { title: 'Choose your dragon<br><small>Fire beats Leaf, Leaf beats Water, Water beats Fire, by a little</small>', cls: 'center dragons', cancel: '' });
+    if (!sp) return friendsBoard();
+  }
+  const r = await duelCall(foe ? 'accept' : 'open', { sp, duel: foe || undefined });
+  if (e !== epoch) return;
+  return r.error ? bad(r) : startDuel(r.duel);
+}
+function startDuel(v) {
+  const me = R = { path: 'duel', show: showDuel, id: v.id, view: v, epoch, outbox: [], typing: null, shield: null, resting: false, ending: false, charge: 0, fed: null, bad: 0, wake: () => {} };
+  showDuel(me, v);
+  pollRaid(me);
+}
+
+function showDuel(me, v) {
+  const first = me.fed == null; me.view = v; me.at = performance.now();
+  if (v.phase === 'open') { if (first) { me.fed = 0; duelWait(me); } return; }
+  if (v.phase === 'over') {
+    if (v.next) { me.ending = true; return joinNext(me, v.next); }
+    return me.done ? duelAgain(me) : duelEnd(me);
+  }
+  if (!me.hud) { me.fed = v.feed.at(-1)?.n || 0; duelFight(me); }
+  paintDuel(me);
+  for (const f of v.feed) if (f.n > me.fed) { me.fed = f.n; duelEvent(me, f); }
+  const c = v.foe.mega;
+  if (me.shield && c?.n !== me.charge) me.shield.stop?.('Too late!');
+  if (c && c.n !== me.charge && c.left > 2500 && !me.shield && !raidQuiet(me)) raidShield(me, c, `SHIELD SPELL! ${SPECIES[v.foe.sp].name}'s biggest spell is coming!`);
+}
+
+async function duelWait(me) {
+  abandon(); me.epoch = epoch; B = null; Scene.mode = 'title';
+  UI().appendChild(el('div', 'panel center duelwait', `<h2>Waiting for a friend...</h2>${raidImg(me.view.me.sp)}<p>They choose Friends, then Duel.</p>
+    <p>Everyone types at their own level, and every dragon needs to catch its breath after a spell. So spell with care: you do not have to be the fastest!</p><div class="raidnet">Connection trouble. Trying again...</div>`));
+  await menu([{ label: 'Take it back', value: 1 }], { cls: 'bottom', cancel: 1 });
+  me.ending = true; R = null; abandon();
+  await duelCall('leave', { duel: me.id });
+  return friendsBoard();
+}
+
+/* ---------- the fight ---------- */
+function duelFight(me) {
+  abandon(); me.epoch = epoch; Sound.fx('encounter'); Sound.music('battle');
+  const v = me.view, e = epoch, now = performance.now();
+  // both players see the same place
+  B = { theme: CHAPTERS[parseInt(v.id.slice(0, 4), 16) % CHAPTERS.length].theme, t: now, spells: [], shake: 0, foe: { sp: v.foe.sp, t: now }, me: { sp: v.me.sp, t: now }, intro: now };
+  Scene.mode = 'battle';
+  const card = (p, cls, you) => `<div class="card ${cls}"><div class="nm"><b>${esc(p.nick)}${you ? ' (you)' : ''}</b><span></span></div><div class="meta"><em style="background:${EL_COLOR[SPECIES[p.sp].el]}">${EL_NAME[SPECIES[p.sp].el]}</em><div class="hp"><i></i></div></div><div class="breath"><i></i></div></div>`;
+  me.hud = el('div', 'hud duel', `${card(v.me, 'me', true)}${card(v.foe, 'foe')}<div class="clock"></div><div class="charge"></div><div class="news" aria-live="polite">${esc(v.foe.nick)} and ${SPECIES[v.foe.sp].name} are ready. Have fun!</div><div class="raidnet">Connection trouble. Trying again...</div>`);
+  UI().appendChild(me.hud);
+  const clock = setInterval(() => { if (e !== epoch) return clearInterval(clock); duelClock(me); }, 200);
+  raidSpells(me, v.me.sp, { title: `Choose a spell for ${SPECIES[v.me.sp].name}`, quit: 'Your friend wins this duel', note: 'Your friend waits for you, but not for long', gate: duelBreath });
+}
+const duelLeft = (me, ms) => Math.max(0, ms - (me.view.wait ? 0 : performance.now() - me.at)); // the clock stands still while someone is away
+function duelClock(me) {
+  const v = me.view, h = me.hud, s = Math.ceil(duelLeft(me, v.left) / 1000), c = v.foe.mega || v.me.mega, bar = h.querySelector('.charge');
+  h.querySelector('.clock').textContent = `${s / 60 | 0}:${String(s % 60).padStart(2, '0')}`;
+  for (const [cls, p] of [['me', v.me], ['foe', v.foe]]) h.querySelector(`.card.${cls} .breath i`).style.width = 100 - Math.min(100, duelLeft(me, p.breath) / 140) + '%';
+  bar.classList.toggle('on', !!(v.wait || c)); bar.classList.toggle('mine', !!v.wait || !v.foe.mega);
+  if (v.wait) bar.textContent = `Waiting for ${v.foe.away ? v.foe.nick : 'you'} · ${Math.ceil(Math.max(0, v.wait - (performance.now() - me.at)) / 1000)}s`;
+  else if (c) bar.textContent = `${v.foe.mega ? 'Big spell coming!' : 'Your big spell is gathering'} · ${Math.ceil(duelLeft(me, c.left) / 1000)}s`;
+}
+function paintDuel(me) {
+  for (const [cls, p] of [['me', me.view.me], ['foe', me.view.foe]]) {
+    const card = me.hud.querySelector('.card.' + cls), bar = card.querySelector('.hp i'), pct = 100 * p.hp / p.max;
+    card.querySelector('.nm span').textContent = `HP ${p.hp}`; card.classList.toggle('away', p.away);
+    bar.style.width = pct + '%'; bar.className = pct < 25 ? 'low' : pct < 55 ? 'mid' : '';
+  }
+  duelClock(me);
+}
+function duelEvent(me, f) {
+  const v = me.view, mine = f.by === 'me', p = v[f.by], S = SPECIES[p.sp], who = mine ? 'Your' : `${p.nick}'s`, name = MOVES[S.el].find(m => m[1] === f.k)?.[0], news = me.hud.querySelector('.news');
+  news.textContent = { charge: `${who} ${S.name} gathers its biggest spell!`, away: `${mine ? 'You' : p.nick} took a break.`, back: `${mine ? 'You are' : p.nick + ' is'} back!` }[f.k]
+    || `${who} ${name}${f.held ? ' hit a shield!' : '!'} −${Math.max(1, Math.round(f.v))}`;
+  if (f.k === 'charge') aura('charge', f.by, 2200, S.el);
+  else if (name) animate(S.el, mine ? 'foe' : 'me', f.k, { held: f.held });
+}
+// One finished spell may wait for the dragon's breath; until it is off there is nothing new to type.
+async function duelBreath(me) {
+  const busy = () => me.outbox.length || me.view.me.queue;
+  if (!busy()) return;
+  await sleep(250); if (!busy()) return;
+  const box = el('div', 'breathing'); UI().appendChild(box);
+  let early; const off = pushKeys(ev => { if (ev.key === 'Escape') early = 'pause'; });
+  while (busy() && !early) {
+    const s = Math.ceil(duelLeft(me, me.view.me.breath) / 1000);
+    box.innerHTML = `Your spell is ready!<small>${s ? `${SPECIES[me.view.me.sp].name} is catching its breath... ${s}` : 'Here it goes...'}</small>`;
+    if (!s) me.wake();
+    await sleep(200);
+  }
+  off(); box.remove(); return early;
+}
+
+/* ---------- the end and another round ---------- */
+// The first few duels of the day give a little XP, about the same for both, so nobody has to win or play all day.
+function payDuel(v) {
+  const m = myDragon(v.me.sp), was = store.get(DUEL_KEY), paid = was?.day === today() ? was.ids : [];
+  if (!m || v.me.spells < 3 || paid.includes(v.id) || paid.length >= DUEL_PAID) return null;
+  store.set(DUEL_KEY, { day: today(), ids: [...paid, v.id] });
+  const name = monName(m), xp = v.winner === 'me' ? DUEL_XP.me : DUEL_XP.other, events = addXp(m, xp);
+  saveGame(); return { m, name, xp, events };
+}
+async function duelEnd(me) {
+  me.done = true;
+  const v = me.view, won = v.winner === 'me', tie = !v.winner, foe = esc(v.foe.nick), mine = SPECIES[v.me.sp].name;
+  if (me.hud) {
+    paintDuel(me);
+    for (const f of v.feed) if (f.n > me.fed) { me.fed = f.n; duelEvent(me, f); }
+    if (me.typing?.over || me.shield?.over) { await raidTimer(500); if (!raidHere(me)) return; }
+    const hud = me.hud; abandon(); me.epoch = epoch; UI().appendChild(hud);
+    await sleep(1300);
+    if (v.why === 'ko') { Sound.fx('faint'); for (const k of ['me', 'foe']) if (!v[k].hp) B[k].faint = performance.now(); await sleep(700); }
+    hud.remove();
+  } else { abandon(); me.epoch = epoch; }
+  Sound.fx(won || tie ? 'victory' : 'heal');
+  const pay = payDuel(v);
+  const text = v.why === 'left' ? [won ? `${foe} had to go` : 'The duel is over', won ? `You two can finish it another time. ${mine} takes the win.` : 'You were away for a while. Try again any time!']
+    : tie ? ['It is a tie!', `${mine} and ${SPECIES[v.foe.sp].name} bow to each other. What a match!`]
+    : won ? [`${mine} wins!`, `Great spelling! ${foe} gave you a real challenge.`]
+    : [`${foe} wins this time`, `${mine} is proud of you. Every spell makes you both stronger!`];
+  UI().appendChild(el('div', 'panel center raidend', `<h2>${text[0]}</h2><p>${text[1]}</p><div class="seats">${[v.me, v.foe].map((p, i) => `<div class="${i ? '' : 'me'}">${raidImg(p.sp)}<span>${esc(p.nick)}<small>${p.spells} spell${p.spells === 1 ? '' : 's'} · HP ${p.hp}</small></span></div>`).join('')}</div>
+    ${pay ? `<p><b>${pay.name} gained ${pay.xp} XP!</b></p>` : ''}<p class="again"></p>`));
+  duelAgain(me); me.lost = () => { me.gone = true; duelAgain(me); };
+  await sleep(1500);
+  if (pay) await levelUps(pay.m, pay.events);
+  let c = await menu([{ label: 'Rematch', value: 'again' }, { label: 'Back to friends', value: '' }], { cls: 'bottom row', cancel: '' });
+  if (c) {
+    me.asked = true; duelAgain(me);
+    const r = me.ending ? { error: 'duel-gone' } : await duelCall('again', { duel: me.id, sp: pay?.m.sp || myDragon(v.me.sp)?.sp || v.me.sp });
+    if (!raidHere(me)) return;
+    if (r.error) { me.asked = false; me.gone = true; duelAgain(me); } else if (!me.ending) showDuel(me, r.duel);
+    if (!raidHere(me)) return;
+    await menu([{ label: 'Back to friends', value: '' }], { cls: 'bottom', cancel: '' });
+  }
+  me.ending = true; R = null; abandon(); B = null;
+  await duelCall('leave', { duel: me.id });
+  return friendsBoard();
+}
+function duelAgain(me) {
+  const line = document.querySelector('.raidend .again'), foe = me.view.foe;
+  if (line) line.textContent = me.gone || foe.gone ? `${foe.nick} has gone. You can make a new challenge.` : foe.again ? `${foe.nick} wants a rematch!` : me.asked ? `Waiting for ${foe.nick}...` : '';
+}
+async function joinNext(me, id) {
+  const e = epoch, r = await duelCall('poll', { duel: id });
+  if (e !== epoch || R !== me) return;
+  if (r.error) { me.gone = true; return duelAgain(me); }
+  startDuel(r.duel);
 }
 
 /* Overworld: map building, walking, encounters. */
@@ -2407,7 +2782,7 @@ function boot() {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     g.imageSmoothingEnabled = false;
     if (Scene.mode === 'world') { updateWorld(dt); drawWorld(g, now); }
-    else if (Scene.mode === 'battle') drawBattle(g, now, dt);
+    else if (Scene.mode === 'battle') drawBattle(g, now);
     else drawTitle(g, now);
     requestAnimationFrame(loop);
   };

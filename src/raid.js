@@ -3,15 +3,16 @@
 const RAID_KEY = 'runedragons.raid.v1'; // the last raid that paid a reward
 const RAID_POLL = 1500, RAID_PATIENCE = 20000, RAID_XP = 60;
 const RAID_BOSSES = Object.keys(SPECIES).filter(k => SPECIES[k].boss);
-let R = null; // the raid on screen: { id, view, epoch, outbox, typing, shield, resting, ending }
+let R = null; // the raid or duel on screen: { path, show, id, view, epoch, outbox, typing, shield, resting, ending }
 
-const raidCall = (act, extra) => F ? api('raid', { code: F.code, id: F.id, token: F.token, act, ...extra }, 5000) : Promise.resolve({ error: 'not-member' });
+const groupCall = (path, act, extra) => F ? api(path, { code: F.code, id: F.id, token: F.token, act, ...extra }, 5000) : Promise.resolve({ error: 'not-member' });
+const raidCall = (act, extra) => groupCall('raid', act, extra);
 const raidSprite = p => Object.hasOwn(SPECIES, p.sprite) ? p.sprite : 'pagewing';
 const raidImg = sp => `<img src="${creatureSprite(sp, true).toDataURL()}" alt="">`;
 const raidTimer = ms => new Promise(res => setTimeout(res, ms)); // unlike sleep(), this always wakes
 
 /* ---------- on the leaderboard ---------- */
-async function watchRaid(box, raid) {
+async function watchRaid(box, raid, duels) {
   const e = epoch;
   for (;;) {
     const line = box.querySelector('.raidbar');
@@ -19,10 +20,11 @@ async function watchRaid(box, raid) {
     line.textContent = !raid ? 'Boss raid: 2 to 6 friends, playing at the same time, fight one mighty boss.'
       : raid.phase === 'lobby' ? `${raid.host} has a raid open against ${SPECIES[raid.boss].name}! ${raid.count} of ${raid.max} players are in.`
       : raid.mine ? `Your team is fighting ${SPECIES[raid.boss].name} right now. Go back in!` : `A raid against ${SPECIES[raid.boss].name} is going on.`;
+    duelLine(box.querySelector('.duelbar'), duels);
     let r;
     do { await raidTimer(6000); if (e !== epoch || !box.isConnected) return; r = document.hidden ? { error: 1 } : await raidCall('peek'); } while (r.error);
     if (e !== epoch || !box.isConnected) return;
-    raid = r.raid;
+    raid = r.raid; duels = r.duels;
   }
 }
 
@@ -39,45 +41,47 @@ async function enterRaid() {
   }
   if (e !== epoch) return;
   if (r.error) { await friendNote(friendError(r.error === 'offline' ? 'raid-offline' : r.error)); return friendsBoard(); }
-  const me = R = { id: r.raid.id, view: r.raid, epoch, outbox: [], typing: null, shield: null, resting: false, ending: false, charge: 0, fed: null, bad: 0, wake: () => {} };
+  const me = R = { path: 'raid', show: showRaid, id: r.raid.id, view: r.raid, epoch, outbox: [], typing: null, shield: null, resting: false, ending: false, charge: 0, fed: null, bad: 0, wake: () => {} };
   showRaid(me, r.raid);
   pollRaid(me);
 }
 
 /* ---------- talking to the server ---------- */
 const raidHere = me => R === me && me.epoch === epoch;
-// A paused or hidden fight stays quiet; the server then counts the player as away until they are back.
+// A paused or hidden fight stays quiet; the server then counts the player as away until they are back. A duel is told at once and waits.
 const raidQuiet = me => me.view.phase === 'fight' && (document.hidden || me.resting || me.typing?.paused || me.shield?.paused);
 
 async function pollRaid(me) {
   while (raidHere(me) && !me.ending) {
-    if (raidQuiet(me)) me.bad = 0;
+    if (raidQuiet(me)) { me.bad = 0; if (me.path === 'duel' && !me.told) { me.told = true; duelCall('leave', { duel: me.id }); } }
     else {
-      const hits = me.outbox.slice(0, 5), r = await raidCall('poll', { raid: me.id, hits });
-      if (!raidHere(me)) break;
+      me.told = false;
+      const hits = me.outbox.slice(0, 5), r = await groupCall(me.path, 'poll', { [me.path]: me.id, hits });
+      if (!raidHere(me) || me.ending) break;
       if (r.error === 'offline' || r.error === 'slow-down') {
         me.bad ||= performance.now();
         document.querySelector('.raidnet')?.classList.add('on');
-        if (performance.now() - me.bad > RAID_PATIENCE) return raidLost(me, 'raid-offline');
+        if (performance.now() - me.bad > RAID_PATIENCE) return raidLost(me, me.path + '-offline');
       } else if (r.error) return raidLost(me, r.error);
       else {
         me.bad = 0; document.querySelector('.raidnet')?.classList.remove('on');
         me.outbox = me.outbox.filter(h => !hits.includes(h));
-        showRaid(me, r.raid);
+        me.show(me, r[me.path]);
         if (me.outbox.length) continue;
       }
     }
     await new Promise(res => { me.wake = res; setTimeout(res, RAID_POLL); });
   }
-  if (!me.ending) { if (R === me) R = null; raidCall('leave', { raid: me.id }); } // quit to the title
+  if (!me.ending) { if (R === me) R = null; groupCall(me.path, 'leave', { [me.path]: me.id }); } // quit to the title
 }
 function sendHit(me, hit) {
   me.outbox.push({ id: crypto.randomUUID(), ...hit }); if (me.outbox.length > 5) me.outbox.shift();
   if (!me.bad) me.wake();
 }
 async function raidLost(me, error) {
-  me.ending = true; R = null; abandon(); B = null; Scene.mode = 'title'; Sound.music('title');
-  await friendNote(friendError(error)); return error === 'raid-offline' ? showTitle() : friendsBoard();
+  me.ending = true; if (me.lost) return me.lost();
+  R = null; abandon(); B = null; Scene.mode = 'title'; Sound.music('title');
+  await friendNote(friendError(error)); return error.endsWith('-offline') ? showTitle() : friendsBoard();
 }
 
 function showRaid(me, v) {
@@ -89,7 +93,7 @@ function showRaid(me, v) {
   for (const f of v.feed) if (f.n > me.fed) { me.fed = f.n; raidEvent(me, f); }
   if (me.shield && v.charge?.n !== me.charge) me.shield.stop?.(v.feed.at(-1)?.k === 'strike' ? 'Too late!' : 'Your team blocked it!');
   // paused since this answer was asked for: the next one brings the charge again
-  if (v.charge && v.charge.n !== me.charge && v.charge.left > 2500 && !me.shield && !raidQuiet(me)) raidShield(me, v.charge);
+  if (v.charge && v.charge.n !== me.charge && v.charge.left > 2500 && !me.shield && !raidQuiet(me)) { aura('charge', 'foe', 2200, SPECIES[v.boss].el); raidShield(me, v.charge); }
 }
 
 /* ---------- lobby ---------- */
@@ -117,14 +121,14 @@ async function raidLobby(me) {
 function raidFight(me) {
   abandon(); me.epoch = epoch; Sound.fx('encounter'); Sound.music('boss');
   const v = me.view, e = epoch, S = SPECIES[v.boss], theme = CHAPTERS.find(c => c.boss === v.boss).theme;
-  B = { theme, t: performance.now(), fx: [], shake: 0, foe: { sp: v.boss, t: performance.now() }, me: null, intro: performance.now() };
+  B = { theme, t: performance.now(), spells: [], shake: 0, foe: { sp: v.boss, t: performance.now() }, me: null, intro: performance.now() };
   Scene.mode = 'battle';
   me.hud = el('div', 'hud raid', `<div class="card me"><div class="nm"><b class="hearts"></b><span class="clock"></span></div></div>
     <div class="card foe"><div class="nm"><b>${S.name}</b><span class="num2"></span></div><div class="meta"><em style="background:${EL_COLOR[S.el]}">${EL_NAME[S.el]}</em><div class="hp"><i></i></div></div></div>
     <div class="team"></div><div class="charge"></div><div class="news" aria-live="polite"></div><div class="raidnet">Connection trouble. Trying again...</div>`);
   UI().appendChild(me.hud);
   const clock = setInterval(() => { if (e !== epoch) return clearInterval(clock); paintClock(me); }, 250);
-  raidSpells(me);
+  raidSpells(me, G?.started && leadSprite() || raidSprite(v.players.find(p => p.me)), { title: 'Choose a spell for your team', quit: 'Your team fights on without you', note: 'The raid goes on. Hurry back!' });
 }
 function paintClock(me) {
   const gone = performance.now() - me.at, s = Math.ceil(Math.max(0, me.view.left - gone) / 1000), c = me.view.charge, bar = me.hud.querySelector('.charge');
@@ -153,23 +157,25 @@ function raidEvent(me, f) {
   const news = me.hud.querySelector('.news');
   news.textContent = { block: 'Your team shield held! The magic bounces back!', strike: `The boss strikes! The team loses ${f.v} heart${f.v === 1 ? '' : 's'}.`, shield: `${who} raised a shield!`, away: `${who} went away.`, back: `${who} came back!` }[f.k]
     || (!f.v ? `${p?.me ? 'Your' : who + "'s"} spell bounced off the armour. Shield together!` : `${who} hit with a ${f.k} spell! −${Math.round(f.v * 10) / 10}`);
-  if (f.k === 'strike') { Sound.fx('hit'); B.shake = performance.now(); me.hud.querySelector('.hearts').animate?.([{ transform: 'scale(1.5)' }, { transform: 'none' }], 500); }
-  else if (f.k === 'block') { Sound.fx('success'); animate('star', 'foe'); }
+  if (f.k === 'strike') { animate('boss', 'me'); me.hud.querySelector('.hearts').animate?.([{ transform: 'scale(1.5)' }, { transform: 'none' }], 500); }
+  else if (f.k === 'block') { Sound.fx('success'); aura('shield', 'me', 1200); animate('star', 'foe'); }
   else if (KIND[f.k] && p) {
-    animate(SPECIES[raidSprite(p)].el, 'foe');
+    animate(SPECIES[raidSprite(p)].el, 'foe', f.k, { from: [40 + i % 2 * 70, 46 + (i >> 1) * 22] });
     me.hud.querySelector('.team').children[i]?.animate?.([{ transform: 'translateX(14px)' }, { transform: 'none' }], 400);
   }
 }
 
 const raidClear = async me => { while (me.shield) await me.shield.done; };
-async function raidSpells(me) {
-  const S = SPECIES[G?.started && leadSprite() || raidSprite(me.view.players.find(p => p.me))];
+// Choosing and typing spells, for raids and duels. gate: something to wait for before the next choice.
+async function raidSpells(me, sp, { title, quit, note, gate }) {
+  const S = SPECIES[sp];
   for (;;) {
     await raidClear(me);
-    const kind = await menu([...MOVES[S.el].map(([label, k]) => ({ label, sub: KIND[k].tag, value: k })), { label: 'Pause', sub: 'or Esc', value: 'pause' }], { title: 'Choose a spell for your team', cls: 'moves four', cancel: 'pause' });
+    const early = await gate?.(me); await raidClear(me);
+    const kind = early || await menu([...MOVES[S.el].map(([label, k]) => ({ label, sub: KIND[k].tag, value: k })), { label: 'Pause', sub: 'or Esc', value: 'pause' }], { title, cls: 'moves four', cancel: 'pause' });
     if (kind === 'pause') {
       me.resting = true;
-      const c = await menu([{ label: 'Keep battling', value: 'go' }, { label: 'Quit to title', sub: 'Your team fights on without you', value: 'quit' }], { title: 'Paused<br><small>The raid goes on. Hurry back!</small>', cls: 'center', cancel: 'go' });
+      const c = await menu([{ label: 'Keep battling', value: 'go' }, { label: 'Quit to title', sub: quit, value: 'quit' }], { title: `Paused<br><small>${note}</small>`, cls: 'center', cancel: 'go' });
       if (c === 'quit') { saveGame(); return showTitle(); }
       me.resting = false; me.wake(); continue;
     }
@@ -182,11 +188,11 @@ async function raidSpells(me) {
   }
 }
 // A charge can come at any moment, so whatever is being typed is set aside and comes back afterwards.
-async function raidShield(me, c) {
+async function raidShield(me, c, label = 'SHIELD SPELL! Protect your team!') {
   const level = ownLevel(), text = phrase(level, 'shield'), ctl = me.shield = {};
   me.charge = c.n; me.typing?.hold(true); Sound.fx('encounter');
   let free; ctl.done = new Promise(res => { free = res; });
-  const r = await typeChallenge({ text, limit: c.left, label: 'SHIELD SPELL! Protect your team!', tone: 'danger', wait: 500, ctl });
+  const r = await typeChallenge({ text, limit: c.left, label, tone: 'danger', wait: 500, ctl });
   if (r) {
     record(level, r);
     if (r.success) { Sound.fx('success'); sendHit(me, { kind: 'shield', charge: c.n }); } else Sound.fx('fail');
